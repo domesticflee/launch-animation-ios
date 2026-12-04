@@ -61,11 +61,14 @@ xcrun --sdk iphonesimulator swiftc \
   -swift-version 5 \
   -module-name "LaunchAnimationDemo" \
   -O \
+  -Xlinker -rpath -Xlinker /usr/lib/swift \
   -o "$SIM_APP/LaunchAnimationDemo" \
   "$SRC"/*.swift \
   -framework UIKit \
   -framework SwiftUI \
   -framework Foundation 2>&1 | tee -a "$LOG"
+
+otool -L "$SIM_APP/LaunchAnimationDemo" | tee -a "$LOG"
 
 cp "$SRC/Info.plist" "$SIM_APP/"
 cp "$SRC/Assets/AppIcon60x60@2x.png" "$SIM_APP/"
@@ -80,7 +83,7 @@ if xcrun ibtool --compile "$SIM_APP/LaunchScreen.storyboardc" "$SRC/LaunchScreen
   say "LaunchScreen compiled for simulator"
 fi
 
-/usr/bin/codesign --force --sign - --timestamp=none "$SIM_APP" 2>&1 | tee -a "$LOG"
+/usr/bin/codesign --force --deep --sign - --timestamp=none "$SIM_APP" 2>&1 | tee -a "$LOG"
 
 say "==== Booting Simulator ===="
 xcrun simctl boot "$SIM_UDID" 2>>"$LOG" || true
@@ -96,9 +99,10 @@ xcrun simctl io "$SIM_UDID" recordVideo "$VIDEO_PATH" &
 REC_PID=$!
 
 sleep 1.0
-xcrun simctl launch "$SIM_UDID" ai.wabi.launchdemo 2>&1 | tee -a "$LOG"
+xcrun simctl launch --console "$SIM_UDID" ai.wabi.launchdemo > "$OUT/app_console.log" 2>&1 &
+APP_LAUNCH_PID=$!
 
-sleep 2.1
+sleep 2.2
 xcrun simctl io "$SIM_UDID" screenshot "$OUT/sim_part1_dots.png" 2>>"$LOG" || true
 
 sleep 3.6
@@ -109,6 +113,17 @@ xcrun simctl io "$SIM_UDID" screenshot "$OUT/sim_end.png" 2>>"$LOG" || true
 
 kill -INT "$REC_PID" 2>/dev/null || true
 wait "$REC_PID" 2>/dev/null || true
+kill "$APP_LAUNCH_PID" 2>/dev/null || true
+
+say "---- app_console.log ----"
+cat "$OUT/app_console.log" | tee -a "$LOG" || true
+say "---- Recent DiagnosticReports ----"
+ls -lt ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -10 | tee -a "$LOG" || true
+LATEST_CRASH="$(ls -t ~/Library/Logs/DiagnosticReports/LaunchAnimationDemo* 2>/dev/null | head -1 || true)"
+if [ -n "$LATEST_CRASH" ]; then
+  say "CRASH REPORT: $LATEST_CRASH"
+  head -80 "$LATEST_CRASH" | tee -a "$LOG" || true
+fi
 
 xcrun simctl shutdown "$SIM_UDID" 2>/dev/null || true
 

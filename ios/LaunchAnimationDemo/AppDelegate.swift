@@ -3,18 +3,12 @@ import UIKit
 
 @objc(AppDelegate)
 class AppDelegate: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
-
     func application(
         _ application: UIApplication,
-        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
-    ) -> Bool {
-        let w = UIWindow(frame: UIScreen.main.bounds)
-        w.rootViewController = UIHostingController(rootView: DemoRootView())
-        w.backgroundColor = UIColor(red: 0xF3 / 255.0, green: 0xEC / 255.0, blue: 0xE1 / 255.0, alpha: 1.0)
-        w.makeKeyAndVisible()
-        window = w
-        return true
+        configurationForConnecting connectingSceneSession: UISceneSession,
+        options: UIScene.ConnectionOptions
+    ) -> UISceneConfiguration {
+        UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
     }
 }
 
