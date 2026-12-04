@@ -1,0 +1,36 @@
+workflows:
+  launch-animation-ios:
+    name: Launch Animation · iOS unsigned ipa
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+      vars:
+        APP_NAME: LaunchAnimationDemo
+        BUNDLE_ID: ai.wabi.launchdemo
+        APP_VERSION: 1.0.0
+        APP_BUILD: 1
+        MIN_IOS: "16.0 17.0 18.0"
+    scripts:
+      - name: Show toolchain
+        script: |
+          set -e
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos swiftc --version
+
+      - name: Build unsigned ipa
+        script: |
+          set -e
+          bash ci/build_ipa.sh
+
+      - name: Summary
+        script: |
+          set -e
+          ls -lh build/*.ipa || true
+          echo "---- build.log tail ----"
+          tail -30 build/build.log || true
+
+    artifacts:
+      - build/*.ipa
+      - build/build.log
