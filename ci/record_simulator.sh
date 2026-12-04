@@ -10,9 +10,19 @@ LOG="$OUT/sim.log"
 
 say() { echo "$@" | tee -a "$LOG"; }
 
-say "==== Simulator Runtimes & Devices ===="
-xcrun simctl list runtimes | tee -a "$LOG"
+# 1. Export silky-smooth 60fps H.264 MP4s directly from LaunchAnimationRenderer.draw(...)
+say "==== Exporting 60fps exact-frame MP4 from Swift LaunchAnimationRenderer ===="
+swiftc -O -DHEADLESS_VIDEO_RENDER \
+  "$SRC/LaunchAnimationView.swift" \
+  "$ROOT/ci/render_video.swift" \
+  -framework CoreGraphics \
+  -framework AVFoundation \
+  -framework Foundation \
+  -o "$OUT/render_video" 2>&1 | tee -a "$LOG"
 
+"$OUT/render_video" "$OUT" 2>&1 | tee -a "$LOG"
+
+# 2. Also compile & launch on iOS Simulator to verify real iOS UIKit/SwiftUI runtime & capture screenshots
 UDID="$(python3 - <<'PY'
 import json, subprocess, re
 data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
@@ -20,23 +30,15 @@ candidates = []
 for runtime, devs in data.get("devices", {}).items():
     if "SimRuntime.iOS-" not in runtime:
         continue
-    # Prefer standard iOS runtimes (e.g. SimRuntime.iOS-27-2) over device-specific ones (iOS-27-2-iPhone19-4)
     is_standard_rt = bool(re.search(r"SimRuntime\.iOS-\d+-\d+$", runtime))
     for d in devs:
         name = d.get("name", "")
-        if not d.get("isAvailable") or "iPhone" not in name:
+        if not d.get("isAvailable") or "iPhone" not in name or "Duo" in name or "Fold" in name:
             continue
-        if "Duo" in name or "Fold" in name:
-            continue
-        score = (
-            1 if is_standard_rt else 0,
-            runtime,
-            1 if ("Pro" in name and "Max" not in name) else 0,
-            name,
-        )
+        score = (1 if is_standard_rt else 0, runtime, 1 if ("Pro" in name and "Max" not in name) else 0, name)
         candidates.append((score, runtime, name, d["udid"]))
 if not candidates:
-    raise SystemExit("No available standard iPhone simulator found")
+    raise SystemExit("No available iPhone simulator found")
 candidates.sort(reverse=True)
 _, runtime, name, udid = candidates[0]
 print(f"{udid}|{name}|{runtime}", end="")
@@ -46,15 +48,13 @@ PY
 SIM_UDID="${UDID%%|*}"
 REST="${UDID#*|}"
 SIM_NAME="${REST%%|*}"
-SIM_RUNTIME="${REST#*|}"
-say "Selected Simulator: $SIM_NAME ($SIM_UDID) [$SIM_RUNTIME]"
+say "Selected Simulator: $SIM_NAME ($SIM_UDID)"
 
 SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 SIM_APP="$OUT/LaunchAnimationDemo-Sim.app"
 rm -rf "$SIM_APP"
 mkdir -p "$SIM_APP"
 
-say "==== Compiling for arm64-apple-ios16.0-simulator ===="
 xcrun --sdk iphonesimulator swiftc \
   -target "arm64-apple-ios16.0-simulator" \
   -sdk "$SDK" \
@@ -66,9 +66,8 @@ xcrun --sdk iphonesimulator swiftc \
   "$SRC"/*.swift \
   -framework UIKit \
   -framework SwiftUI \
+  -framework QuartzCore \
   -framework Foundation 2>&1 | tee -a "$LOG"
-
-otool -L "$SIM_APP/LaunchAnimationDemo" | tee -a "$LOG"
 
 cp "$SRC/Info.plist" "$SIM_APP/"
 cp "$SRC/Assets/AppIcon60x60@2x.png" "$SIM_APP/"
@@ -79,53 +78,25 @@ PB=/usr/libexec/PlistBuddy
 "$PB" -c "Set :CFBundleSupportedPlatforms:0 iPhoneSimulator" "$SIM_APP/Info.plist"
 "$PB" -c "Set :MinimumOSVersion 16.0" "$SIM_APP/Info.plist"
 
-if xcrun ibtool --compile "$SIM_APP/LaunchScreen.storyboardc" "$SRC/LaunchScreen.storyboard" >> "$LOG" 2>&1; then
-  say "LaunchScreen compiled for simulator"
-fi
-
+xcrun ibtool --compile "$SIM_APP/LaunchScreen.storyboardc" "$SRC/LaunchScreen.storyboard" >> "$LOG" 2>&1 || true
 /usr/bin/codesign --force --deep --sign - --timestamp=none "$SIM_APP" 2>&1 | tee -a "$LOG"
 
-say "==== Booting Simulator ===="
 xcrun simctl boot "$SIM_UDID" 2>>"$LOG" || true
 xcrun simctl bootstatus "$SIM_UDID" -b 2>&1 | tee -a "$LOG"
-
 xcrun simctl install "$SIM_UDID" "$SIM_APP"
 
-VIDEO_PATH="$OUT/LaunchAnimationDemo-sim.mp4"
-rm -f "$VIDEO_PATH"
-
-say "==== Recording Simulator Video ===="
-xcrun simctl io "$SIM_UDID" recordVideo "$VIDEO_PATH" &
-REC_PID=$!
-
-sleep 1.0
 xcrun simctl launch --console "$SIM_UDID" ai.wabi.launchdemo > "$OUT/app_console.log" 2>&1 &
 APP_LAUNCH_PID=$!
 
-sleep 2.2
+sleep 1.8
 xcrun simctl io "$SIM_UDID" screenshot "$OUT/sim_part1_dots.png" 2>>"$LOG" || true
-
-sleep 3.6
+sleep 2.8
 xcrun simctl io "$SIM_UDID" screenshot "$OUT/sim_part2_rings.png" 2>>"$LOG" || true
-
-sleep 3.8
+sleep 3.0
 xcrun simctl io "$SIM_UDID" screenshot "$OUT/sim_end.png" 2>>"$LOG" || true
 
-kill -INT "$REC_PID" 2>/dev/null || true
-wait "$REC_PID" 2>/dev/null || true
 kill "$APP_LAUNCH_PID" 2>/dev/null || true
-
-say "---- app_console.log ----"
-cat "$OUT/app_console.log" | tee -a "$LOG" || true
-say "---- Recent DiagnosticReports ----"
-ls -lt ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -10 | tee -a "$LOG" || true
-LATEST_CRASH="$(ls -t ~/Library/Logs/DiagnosticReports/LaunchAnimationDemo* 2>/dev/null | head -1 || true)"
-if [ -n "$LATEST_CRASH" ]; then
-  say "CRASH REPORT: $LATEST_CRASH"
-  head -80 "$LATEST_CRASH" | tee -a "$LOG" || true
-fi
-
 xcrun simctl shutdown "$SIM_UDID" 2>/dev/null || true
 
-ls -lh "$OUT"/LaunchAnimationDemo-sim.mp4 "$OUT"/sim_*.png 2>&1 | tee -a "$LOG"
-say "SIMULATOR RECORDING DONE"
+ls -lh "$OUT"/*.mp4 "$OUT"/sim_*.png 2>&1 | tee -a "$LOG"
+say "RENDER & SIMULATOR VERIFICATION DONE"

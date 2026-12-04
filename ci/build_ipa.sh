@@ -44,6 +44,7 @@ for MIN in $CANDIDATES; do
         "$SRC"/*.swift \
         -framework UIKit \
         -framework SwiftUI \
+        -framework QuartzCore \
         -framework Foundation >> "$LOG" 2>&1; then
     TARGET_OS="$MIN"
     say "✅ Compiled successfully with min iOS $MIN"

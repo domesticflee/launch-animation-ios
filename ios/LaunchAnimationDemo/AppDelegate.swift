@@ -13,46 +13,32 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 }
 
 struct DemoRootView: View {
-    @State private var showHome = false
-    @State private var includeEndWipe = false
+    @State private var finished = false
     @State private var replayToken = UUID()
 
     var body: some View {
-        ZStack {
-            if showHome {
-                VStack(spacing: 20) {
-                    Text("Launch Animation Complete")
-                        .font(.title2.bold())
-                        .foregroundColor(Color(red: 0x12 / 255.0, green: 0x18 / 255.0, blue: 0x33 / 255.0))
-
-                    Toggle("Include End Wipe (6.63s–7.13s)", isOn: $includeEndWipe)
-                        .padding(.horizontal, 32)
-
-                    Button {
-                        replayToken = UUID()
-                        withAnimation(.easeInOut(duration: 0.25)) {
-                            showHome = false
-                        }
-                    } label: {
-                        Text("Replay Launch Animation")
-                            .font(.headline)
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 24)
-                            .padding(.vertical, 12)
-                            .background(Color(red: 0x12 / 255.0, green: 0x18 / 255.0, blue: 0x33 / 255.0))
-                            .clipShape(Capsule())
-                    }
+        ZStack(alignment: .bottom) {
+            LaunchAnimationView(includeEndWipe: true) {
+                withAnimation(.easeOut(duration: 0.35)) {
+                    finished = true
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(red: 0xF3 / 255.0, green: 0xEC / 255.0, blue: 0xE1 / 255.0).ignoresSafeArea())
-                .transition(.opacity)
-            } else {
-                LaunchAnimationView(includeEndWipe: includeEndWipe) {
-                    withAnimation(.easeOut(duration: 0.45)) {
-                        showHome = true
-                    }
+            }
+            .id(replayToken)
+
+            if finished {
+                Button {
+                    finished = false
+                    replayToken = UUID()
+                } label: {
+                    Text("重播启动动画")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(Color(red: 0xF3 / 255.0, green: 0xEC / 255.0, blue: 0xE1 / 255.0))
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                        .background(Color.white.opacity(0.14))
+                        .clipShape(Capsule())
                 }
-                .id(replayToken)
+                .padding(.bottom, 44)
                 .transition(.opacity)
             }
         }
