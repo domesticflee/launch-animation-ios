@@ -1,6 +1,6 @@
 workflows:
   launch-animation-ios:
-    name: Launch Animation · iOS unsigned ipa
+    name: Launch Animation · iOS build & simulator video
     instance_type: mac_mini_m2
     max_build_duration: 30
     environment:
@@ -9,7 +9,7 @@ workflows:
         APP_NAME: LaunchAnimationDemo
         BUNDLE_ID: ai.wabi.launchdemo
         APP_VERSION: 1.0.0
-        APP_BUILD: 1
+        APP_BUILD: 2
         MIN_IOS: "16.0 17.0 18.0"
     scripts:
       - name: Show toolchain
@@ -24,13 +24,21 @@ workflows:
           set -e
           bash ci/build_ipa.sh
 
+      - name: Run on iOS Simulator & record video
+        script: |
+          set -e
+          bash ci/record_simulator.sh
+
       - name: Summary
         script: |
           set -e
-          ls -lh build/*.ipa || true
-          echo "---- build.log tail ----"
-          tail -30 build/build.log || true
+          ls -lh build/*.ipa build/*.mp4 build/*.png || true
+          echo "---- sim.log ----"
+          cat build/sim.log || true
 
     artifacts:
       - build/*.ipa
+      - build/*.mp4
+      - build/*.png
       - build/build.log
+      - build/sim.log
