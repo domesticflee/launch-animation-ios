@@ -14,21 +14,32 @@ say "==== Simulator Runtimes & Devices ===="
 xcrun simctl list runtimes | tee -a "$LOG"
 
 UDID="$(python3 - <<'PY'
-import json, subprocess
+import json, subprocess, re
 data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
-best = None
-for runtime, devs in sorted(data.get("devices", {}).items(), reverse=True):
-    if "iOS" not in runtime:
+candidates = []
+for runtime, devs in data.get("devices", {}).items():
+    if "SimRuntime.iOS-" not in runtime:
         continue
+    # Prefer standard iOS runtimes (e.g. SimRuntime.iOS-27-2) over device-specific ones (iOS-27-2-iPhone19-4)
+    is_standard_rt = bool(re.search(r"SimRuntime\.iOS-\d+-\d+$", runtime))
     for d in devs:
-        if d.get("isAvailable") and "iPhone" in d.get("name", ""):
-            best = (runtime, d["name"], d["udid"])
-            break
-    if best:
-        break
-if not best:
-    raise SystemExit("No available iPhone simulator found")
-print(f"{best[2]}|{best[1]}|{best[0]}", end="")
+        name = d.get("name", "")
+        if not d.get("isAvailable") or "iPhone" not in name:
+            continue
+        if "Duo" in name or "Fold" in name:
+            continue
+        score = (
+            1 if is_standard_rt else 0,
+            runtime,
+            1 if ("Pro" in name and "Max" not in name) else 0,
+            name,
+        )
+        candidates.append((score, runtime, name, d["udid"]))
+if not candidates:
+    raise SystemExit("No available standard iPhone simulator found")
+candidates.sort(reverse=True)
+_, runtime, name, udid = candidates[0]
+print(f"{udid}|{name}|{runtime}", end="")
 PY
 )"
 
