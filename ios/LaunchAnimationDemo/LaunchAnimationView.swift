@@ -253,7 +253,6 @@ public enum LaunchAnimationRenderer {
     /// Unicode Regional Indicator Symbol Letter A. An ISO code is converted to
     /// two of these scalars, which the system emoji font renders as one flag.
     static let regionalIndicatorBase: UInt32 = 0x1F1E6
-    static var flagDebugLogged = false
 
     static func flagEmoji(for code: String) -> String? {
         let upper = code.uppercased()
@@ -290,18 +289,15 @@ public enum LaunchAnimationRenderer {
         let attrs: [CFString: Any] = [kCTFontAttributeName: font]
         if let attrStr = CFAttributedStringCreate(nil, emoji as CFString, attrs as CFDictionary) {
             let line = CTLineCreateWithAttributedString(attrStr)
-            let bounds = CTLineGetImageBounds(line, ctx)
-            if !flagDebugLogged {
-                flagDebugLogged = true
-                print("FLAGDEBUG code=\(code) emoji=\(emoji) fontName=\(CTFontCopyPostScriptName(font)) bounds=\(bounds)")
-            }
-            if bounds.width > 0, bounds.height > 0 {
-                // textPosition is the line origin; centre the image bounds there.
-                let tx = -(bounds.origin.x + bounds.width * 0.5)
-                let ty = -(bounds.origin.y + bounds.height * 0.5)
-                ctx.textPosition = CGPoint(x: tx, y: ty)
-                CTLineDraw(line, ctx)
-            }
+            // CTLineGetImageBounds returns a zero-size rect for colour emoji in
+            // the headless AVAssetWriter context (verified: width=height=0), so
+            // do NOT use it to decide whether to draw or to centre. A flag glyph
+            // is ~1.3em wide and ~1em tall; centre that box on the circle.
+            let glyphW = fontSize * 1.30
+            let glyphH = fontSize
+            ctx.textPosition = CGPoint(x: -glyphW * 0.5,
+                                       y: -glyphH * 0.28)
+            CTLineDraw(line, ctx)
         }
         ctx.restoreGState()
     }
