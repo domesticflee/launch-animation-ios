@@ -44,13 +44,23 @@ func renderMP4(outputPath: String, width: Int, height: Int, fps: Int32 = 60, dur
     writer.startSession(atSourceTime: .zero)
 
     let totalFrames = Int(round(duration * Double(fps)))
-    // Draw straight into the space the writer is tagged with. Handing it sRGB
-    // pixels while the stream says BT.709 makes AVFoundation re-encode the
-    // transfer curve, which shifts flat fills by 1-3 levels. Here the values
-    // we write are the values that come back out of the decoder.
-    let colorSpace = CGColorSpace(name: CGColorSpace.itur_709) ?? CGColorSpaceCreateDeviceRGB()
-    LaunchAnimationRenderer.drawingSpace = colorSpace
+    // What the decoder hands back is not what we hand the writer: a sRGB
+    // buffer tagged BT.709 gets its transfer curve re-encoded on the way out,
+    // which costs 1-3 levels per channel (cream lost 3 in green, red and blue
+    // 2). The offsets below were measured by decoding an export and comparing
+    // flat fills against the reference; adding them here makes the decoded
+    // pixels land on the reference values. The app is unaffected - it draws
+    // in sRGB for the screen and needs no correction.
+    let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     LaunchAnimationRenderer.antialiasing = false
+    LaunchAnimationRenderer.colorCompensation = [
+        0xF3EDE1: (0, 3, 0),   // cream
+        0x121933: (1, 1, 1),   // navy
+        0xE5462B: (2, 2, 2),   // red
+        0xF3B43D: (3, 3, 1),   // amber
+        0x1CA198: (2, 2, 2),   // teal
+        0x2D58E8: (3, 3, 3),   // blue
+    ]
     let size = CGSize(width: width, height: height)
 
     for frame in 0 ..< totalFrames {

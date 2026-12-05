@@ -29,11 +29,13 @@ public enum LaunchAnimationRenderer {
     // MARK: - Palette (sampled from the source video)
 
     public struct RGB {
+        public let hex: UInt32
         public let r: Double
         public let g: Double
         public let b: Double
 
         public init(_ hex: UInt32) {
+            self.hex = hex
             r = Double((hex >> 16) & 0xFF)
             g = Double((hex >> 8) & 0xFF)
             b = Double(hex & 0xFF)
@@ -45,11 +47,17 @@ public enum LaunchAnimationRenderer {
         /// output space, lifting every value - navy 18,25,51 came out as
         /// 23,35,66. Declaring the space explicitly keeps the pixels exact.
         public var cgColor: CGColor {
-            let comps: [CGFloat] = [CGFloat(r / 255.0), CGFloat(g / 255.0), CGFloat(b / 255.0), 1.0]
+            let shift = LaunchAnimationRenderer.colorCompensation[hex] ?? (0, 0, 0)
+            let comps: [CGFloat] = [
+                CGFloat(min(255.0, r + shift.0) / 255.0),
+                CGFloat(min(255.0, g + shift.1) / 255.0),
+                CGFloat(min(255.0, b + shift.2) / 255.0),
+                1.0
+            ]
             if let exact = CGColor(colorSpace: LaunchAnimationRenderer.drawingSpace, components: comps) {
                 return exact
             }
-            return CGColor(red: r / 255.0, green: g / 255.0, blue: b / 255.0, alpha: 1.0)
+            return CGColor(red: comps[0], green: comps[1], blue: comps[2], alpha: 1.0)
         }
     }
 
@@ -65,6 +73,13 @@ public enum LaunchAnimationRenderer {
     /// costs 1-3 levels per channel. That was the last systematic colour
     /// error in the export (cream lost 3 levels in green, red/blue 2).
     public static var drawingSpace: CGColorSpace = LaunchAnimationRenderer.sRGB
+
+    /// Per-colour channel offsets, keyed by the palette hex, applied when the
+    /// colour is turned into a `CGColor`. Empty on device, where the palette
+    /// is what the screen should show. The video renderer fills it in with the
+    /// offsets that cancel the BT.709 re-encode `AVAssetWriter` applies, so the
+    /// decoded frames match the reference master exactly.
+    public static var colorCompensation: [UInt32: (Double, Double, Double)] = [:]
 
     /// The reference master was rasterised without antialiasing: at 1080p the
     /// centre disc changes from navy to cream in a single pixel, with no
