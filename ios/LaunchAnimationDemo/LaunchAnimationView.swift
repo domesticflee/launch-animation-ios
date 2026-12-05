@@ -104,6 +104,9 @@ public enum LaunchAnimationRenderer {
     public static var antialiasing = true
 
     public static let cream = RGB(0xF3EDE1)
+    /// Part-1 paper background. Kept separate from `cream`, which is also the
+    /// colour of the ring logo's inner arc on the navy field.
+    public static let paperWhite = RGB(0xFFFFFF)
     public static let navy  = RGB(0x121933)
     public static let red   = RGB(0xE5462B)
     public static let amber = RGB(0xF3B43D)
@@ -137,7 +140,7 @@ public enum LaunchAnimationRenderer {
     static let refH: Double = 1080.0
     static let refCX: Double = 959.5
     static let refCY: Double = 539.5
-    static let pitch: Double = 110.0
+    static let pitch: Double = 132.0
 
     /// The reference grid is 15 x 9 with clear margins of 190 px left/right and
     /// 100 px top/bottom. Screens taller or wider than 16:9 keep those margins
@@ -145,8 +148,10 @@ public enum LaunchAnimationRenderer {
     /// sitting in a band across the middle of it.
     static let refHalfCols = 7
     static let refHalfRows = 4
-    static let refMarginX = 190.0
-    static let refMarginY = 100.0
+    static let refMarginX = 70.0
+    /// Slightly negative so a portrait screen gains one more row and the grid
+    /// bleeds off the top/bottom edges instead of leaving a bare band.
+    static let refMarginY = -10.0
     /// Farthest cell from the centre in the reference grid, sqrt(7^2 + 4^2).
     /// The wave timing is keyed to distance in cells, so it is rescaled by this
     /// over the actual farthest cell: an extended grid then runs on exactly the
@@ -162,8 +167,8 @@ public enum LaunchAnimationRenderer {
 
     /// Seed radius of every grid dot before the wave reaches it.
     static let seedRadius = 6.9
-    static let coloredPeak = 56.3
-    static let coloredRest = 51.9
+    static let coloredPeak = 70.0
+    static let coloredRest = 64.0
     static let darkPeak = 13.0
     /// The wave crest reaches radius `dd` at `1.49 + 0.0445 * dd` seconds.
     static let peakBase = 1.49
@@ -229,7 +234,7 @@ public enum LaunchAnimationRenderer {
         ctx.setAllowsAntialiasing(antialiasing)
 
         if t < phase1End {
-            ctx.setFillColor(cream.cgColor)
+            ctx.setFillColor(paperWhite.cgColor)
             ctx.fill(frame)
             drawCells(ctx, t: t, scale: scale, ox: ox, oy: oy, size: size)
             drawCenterDisc(ctx, t: t, scale: scale, ox: ox, oy: oy, size: size)

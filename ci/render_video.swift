@@ -54,6 +54,7 @@ func renderMP4(outputPath: String, width: Int, height: Int, fps: Int32 = 60, dur
     let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     LaunchAnimationRenderer.antialiasing = false
     LaunchAnimationRenderer.colorCompensation = [
+        0xFFFFFF: (2, 2, 2),   // paper white (clamped at 255 on export)
         0xF3EDE1: (2, 3, 2),   // cream
         0x121933: (1, 1, 1),   // navy
         0xE5462B: (4, 2, 2),   // red
