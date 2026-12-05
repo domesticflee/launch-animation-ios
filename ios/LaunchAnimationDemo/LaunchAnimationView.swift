@@ -253,6 +253,7 @@ public enum LaunchAnimationRenderer {
     /// Unicode Regional Indicator Symbol Letter A. An ISO code is converted to
     /// two of these scalars, which the system emoji font renders as one flag.
     static let regionalIndicatorBase: UInt32 = 0x1F1E6
+    static var flagDebugLogged = false
 
     static func flagEmoji(for code: String) -> String? {
         let upper = code.uppercased()
@@ -282,12 +283,18 @@ public enum LaunchAnimationRenderer {
         ctx.scaleBy(x: 1.0, y: -1.0)
 
         let fontSize = CGFloat(radius) * 1.55
-        let font = CTFontCreateWithName("AppleColorEmoji" as CFString, fontSize, nil)
-            ?? CTFontCreateUIFontForLanguage(.system, fontSize, nil)
+        // CTFontCreateWithName returns a NON-optional CTFont. Piping it through
+        // `??` makes the attribute value an Optional, which CoreText silently
+        // ignores -> the emoji glyphs never render. Keep it non-optional.
+        let font: CTFont = CTFontCreateWithName("AppleColorEmoji" as CFString, fontSize, nil)
         let attrs: [CFString: Any] = [kCTFontAttributeName: font]
         if let attrStr = CFAttributedStringCreate(nil, emoji as CFString, attrs as CFDictionary) {
             let line = CTLineCreateWithAttributedString(attrStr)
             let bounds = CTLineGetImageBounds(line, ctx)
+            if !flagDebugLogged {
+                flagDebugLogged = true
+                print("FLAGDEBUG code=\(code) emoji=\(emoji) fontName=\(CTFontCopyPostScriptName(font)) bounds=\(bounds)")
+            }
             if bounds.width > 0, bounds.height > 0 {
                 // textPosition is the line origin; centre the image bounds there.
                 let tx = -(bounds.origin.x + bounds.width * 0.5)
