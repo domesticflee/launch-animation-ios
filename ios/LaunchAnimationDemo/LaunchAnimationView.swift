@@ -6,6 +6,9 @@ import SwiftUI
 #if !HEADLESS_VIDEO_RENDER && canImport(UIKit)
 import UIKit
 #endif
+#if canImport(CoreText)
+import CoreText
+#endif
 
 /// Frame-accurate re-creation of `Video Project 8.mp4` (1920x1080, 30 fps, 7.13 s),
 /// with the ending restyled.
@@ -30,6 +33,10 @@ import UIKit
 ///   * The hard cut to black and the amber panel that sweeps it away are gone.
 ///   * The grid gains rows on screens taller than 16:9 so it fills a portrait
 ///     phone instead of sitting in a band across the middle of it.
+///   * The four solid colours of the wave cells are replaced by flag emoji
+///     badges (one flag per cell, cycling the ISO 3166-1 list).
+///   * The post-transition ring logo is deliberately refreshed at 30 fps while
+///     part 1 keeps the display's native rate.
 public enum LaunchAnimationRenderer {
 
     // MARK: - Palette (sampled from the source video)
@@ -108,6 +115,21 @@ public enum LaunchAnimationRenderer {
     static let cellColors: [RGB] = [red, amber, teal, blue]
 
     public static let duration: Double = 7.1333
+
+    // MARK: - Post-transition frame rate
+    /// After the navy disc has covered the screen, the ring logo is deliberately
+    /// refreshed at 30 fps instead of the display/export rate. The video container
+    /// stays at its native frame rate; only the sampled time is quantised, so
+    /// consecutive 60 fps frames render identically during part 2.
+    public static let transitionFrameRate: Double = 30.0
+
+    /// Quantise `t` to a 30 fps grid only for the post-transition segment.
+    /// Part 1 keeps continuous time (full smoothness on 60/120 Hz displays).
+    public static func effectiveTime(_ t: Double) -> Double {
+        guard t >= phase3Start else { return t }
+        let step = 1.0 / transitionFrameRate
+        return phase3Start + floor((t - phase3Start) / step) * step
+    }
 
     // MARK: - Reference geometry (all constants below are in 1920x1080 units)
 
@@ -192,7 +214,10 @@ public enum LaunchAnimationRenderer {
 
     // MARK: - Entry point
 
-    public static func draw(in ctx: CGContext, size: CGSize, t: Double) {
+    public static func draw(in ctx: CGContext, size: CGSize, t rawT: Double) {
+        // Part 2 is intentionally refreshed at 30 fps. Quantising here covers
+        // both the iOS app and the headless exporter with one change.
+        let t = effectiveTime(rawT)
         let w = Double(size.width)
         let h = Double(size.height)
         let scale = min(w / refW, h / refH)
@@ -216,6 +241,70 @@ public enum LaunchAnimationRenderer {
         if t >= phase3Start {
             drawCluster(ctx, t: t, size: size)
         }
+    }
+
+    // MARK: - Flag emoji (part 1 colour cells)
+
+    /// Full ISO 3166-1 alpha-2 list (249 codes) from Foundation. `Locale.isoRegionCodes`
+    /// is stable across iOS/macOS, so every cell gets a deterministic flag and the
+    /// whole set cycles before any repeats.
+    static let flagCodes: [String] = Locale.isoRegionCodes.filter { $0.count == 2 }.sorted()
+
+    /// Unicode Regional Indicator Symbol Letter A. An ISO code is converted to
+    /// two of these scalars, which the system emoji font renders as one flag.
+    static let regionalIndicatorBase: UInt32 = 0x1F1E6
+
+    static func flagEmoji(for code: String) -> String? {
+        let upper = code.uppercased()
+        guard upper.count == 2 else { return nil }
+        var scalars = String.UnicodeScalarView()
+        for c in upper.unicodeScalars {
+            guard c.value >= 65, c.value <= 90 else { return nil }
+            guard let s = UnicodeScalar(regionalIndicatorBase + (c.value - 65)) else { return nil }
+            scalars.append(s)
+        }
+        return String(scalars)
+    }
+
+    /// Draw a flag emoji clipped to the dot's circle. CoreText renders colour
+    /// emoji into the current CGContext on both UIKit and the headless macOS
+    /// exporter; `NSString.draw` would need a UI/AppKit graphics context and
+    /// cannot be used from the AVAssetWriter pixel-buffer path.
+    static func drawFlag(_ ctx: CGContext, code: String, cx: Double, cy: Double, radius: Double) {
+        guard radius > 1.0, let emoji = flagEmoji(for: code) else { return }
+        ctx.saveGState()
+        ctx.addEllipse(in: CGRect(x: cx - radius, y: cy - radius,
+                                  width: radius * 2.0, height: radius * 2.0))
+        ctx.clip()
+        // Both callers hand us a y-down context (SwiftUI Canvas and the flipped
+        // AVAssetWriter buffer). CoreText lives in y-up text space, so flip here.
+        ctx.translateBy(x: CGFloat(cx), y: CGFloat(cy))
+        ctx.scaleBy(x: 1.0, y: -1.0)
+
+        let fontSize = CGFloat(radius) * 1.55
+        let font = CTFontCreateWithName("AppleColorEmoji" as CFString, fontSize, nil)
+            ?? CTFontCreateUIFontForLanguage(.system, fontSize, nil)
+        let attrs: [CFString: Any] = [kCTFontAttributeName: font]
+        if let attrStr = CFAttributedStringCreate(nil, emoji as CFString, attrs as CFDictionary) {
+            let line = CTLineCreateWithAttributedString(attrStr)
+            let bounds = CTLineGetImageBounds(line, ctx)
+            if bounds.width > 0, bounds.height > 0 {
+                // textPosition is the line origin; centre the image bounds there.
+                let tx = -(bounds.origin.x + bounds.width * 0.5)
+                let ty = -(bounds.origin.y + bounds.height * 0.5)
+                ctx.textPosition = CGPoint(x: tx, y: ty)
+                CTLineDraw(line, ctx)
+            }
+        }
+        ctx.restoreGState()
+    }
+
+    /// Deterministic flag per grid cell: cycles the whole ISO list before any
+    /// repeat, so a field of dots shows many different flags.
+    static func flagCode(col: Int, row: Int) -> String {
+        guard !flagCodes.isEmpty else { return "US" }
+        let h = abs(col * 131 + row * 617 + 7919)
+        return flagCodes[h % flagCodes.count]
     }
 
     // MARK: - Part 1: dot grid + centre disc
@@ -264,7 +353,10 @@ public enum LaunchAnimationRenderer {
                     r = lerp(r, 0.0, back) * seed
 
                     if r > 9.0 {
-                        fillCircle(ctx, cx, cy, r * scale, cellColors[cellColorIndex(col, row)])
+                        // Colour cell -> flag emoji badge, clipped to the same
+                        // circle the solid dot used to fill.
+                        drawFlag(ctx, code: flagCode(col: col, row: row),
+                                 cx: cx, cy: cy, radius: r * scale)
                         continue
                     }
                     fillCircle(ctx, cx, cy, seedRadius * seed * scale, navy)
