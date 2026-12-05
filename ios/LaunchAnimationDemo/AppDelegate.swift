@@ -18,7 +18,7 @@ struct DemoRootView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            LaunchAnimationView(includeEndWipe: true) {
+            LaunchAnimationView {
                 withAnimation(.easeOut(duration: 0.35)) {
                     finished = true
                 }

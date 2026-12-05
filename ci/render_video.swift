@@ -90,7 +90,7 @@ func renderMP4(outputPath: String, width: Int, height: Int, fps: Int32 = 60, dur
                 ctx.translateBy(x: 0, y: CGFloat(height))
                 ctx.scaleBy(x: 1, y: -1)
                 let t = Double(frame) / Double(fps)
-                LaunchAnimationRenderer.draw(in: ctx, size: size, t: t, includeEndWipe: true)
+                LaunchAnimationRenderer.draw(in: ctx, size: size, t: t)
             }
         }
         CVPixelBufferUnlockBaseAddress(pb, [])

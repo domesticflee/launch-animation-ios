@@ -7,7 +7,8 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Frame-accurate re-creation of `Video Project 8.mp4` (1920x1080, 30 fps, 7.13 s).
+/// Frame-accurate re-creation of `Video Project 8.mp4` (1920x1080, 30 fps, 7.13 s),
+/// with the ending restyled.
 ///
 /// Every geometric quantity below was measured from the source frames (radial and
 /// angular scans) rather than eyeballed, and the ring shape / radius / scale
@@ -21,9 +22,16 @@ import UIKit
 ///   1.20 - 2.05  colour wave: dots swell to r=56 and settle at r=51.9
 ///   2.43 - 3.05  dots shrink back inwards
 ///   2.90 - 3.43  navy disc expands and swallows the frame
-///   3.23 - 6.60  three concentric ring clusters + three orbiting accent dots
-///   6.63 - 6.85  hard cut to black
-///   6.85 - 7.03  amber panel sweeps off to the right, revealing the rings again
+///   3.23 - 7.13  one concentric ring cluster, growing into full circles
+///
+/// Differences from the reference, all deliberate:
+///   * The left and right clusters are dropped; only the centre one is drawn.
+///   * Each ring is a full circle from the moment it appears. The reference
+///     grows every ring from a 10-40 degree arc whose gap rotates around the
+///     circle, which reads as stray lines sweeping across the screen once the
+///     logo is scaled down for a phone.
+///   * The three orbiting accent dots are gone.
+///   * The hard cut to black and the amber panel that sweeps it away are gone.
 public enum LaunchAnimationRenderer {
 
     // MARK: - Palette (sampled from the source video)
@@ -115,8 +123,6 @@ public enum LaunchAnimationRenderer {
 
     static let phase3Start = 3.2333
     static let phase1End = 3.4333
-    static let blackStart = 6.6333
-    static let blackEnd = 6.8450
 
     // MARK: - Part 1 constants
 
@@ -149,8 +155,6 @@ public enum LaunchAnimationRenderer {
     // MARK: - Part 2 constants
 
     struct Cluster {
-        let cx: Double
-        let cy: Double
         let dotRadius: Double
         let dotAppear: Double
         let nominalOuter: Double
@@ -158,32 +162,25 @@ public enum LaunchAnimationRenderer {
         let ringCount: Int
     }
 
-    static let clusters: [Cluster] = [
-        Cluster(cx: 959.5, cy: 539.5, dotRadius: 22.0, dotAppear: 3.30,
-                nominalOuter: 416.0, firstRing: 0, ringCount: 7),
-        Cluster(cx: 274.5, cy: 539.5, dotRadius: 16.0, dotAppear: 3.62,
-                nominalOuter: 174.0, firstRing: 7, ringCount: 4),
-        Cluster(cx: 1639.5, cy: 539.5, dotRadius: 17.0, dotAppear: 3.50,
-                nominalOuter: 175.5, firstRing: 11, ringCount: 3)
-    ]
+    /// Only the centre cluster survives. The reference also has a four-ring
+    /// cluster on the left and a three-ring one on the right; the logo is a
+    /// single mark now, so they are not drawn and not tabulated here.
+    static let cluster = Cluster(dotRadius: 22.0, dotAppear: 3.30,
+                                 nominalOuter: 416.0, firstRing: 0, ringCount: 7)
 
-    static let speckOrbit = 470.0
-    static let speckRadius = 10.0
-    static let speckStart = 3.9333
-    static let speckGrow = 0.40
+    /// Outer diameter of the finished logo in reference units: the outermost
+    /// ring settles at r = 415.4 with a 25-unit stroke, so its outer edge sits
+    /// at 427.9.
+    static let logoDiameter = 856.0
 
-    // MARK: - Part 3 constants
-
-    /// Slanted left edge of the amber panel; slope is dx per dy in device pixels.
-    static let wipeSlope = 0.363
-    static let wipeOffset: [(Double, Double)] = [
-        (6.8450, -391.0), (6.8667, -132.0), (6.9000, 264.0), (6.9333, 770.0),
-        (6.9667, 1274.0), (7.0000, 1670.0), (7.0333, 2170.0), (7.1000, 2600.0)
-    ]
+    /// Fraction of the shorter screen edge the logo spans. Sizing against the
+    /// 1920x1080 reference frame instead would leave it at 43 % of a portrait
+    /// screen's width, stranded between two large empty bands.
+    static let logoFill = 0.80
 
     // MARK: - Entry point
 
-    public static func draw(in ctx: CGContext, size: CGSize, t: Double, includeEndWipe: Bool = true) {
+    public static func draw(in ctx: CGContext, size: CGSize, t: Double) {
         let w = Double(size.width)
         let h = Double(size.height)
         let scale = min(w / refW, h / refH)
@@ -205,16 +202,7 @@ public enum LaunchAnimationRenderer {
         }
 
         if t >= phase3Start {
-            drawClusters(ctx, t: t, scale: scale, ox: ox, oy: oy)
-        }
-
-        guard includeEndWipe else { return }
-
-        if t >= blackStart && t < blackEnd {
-            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
-            ctx.fill(frame)
-        } else if t >= blackEnd {
-            drawAmberPanel(ctx, t: t, size: size, scale: scale, ox: ox, oy: oy)
+            drawCluster(ctx, t: t, size: size)
         }
     }
 
@@ -307,127 +295,55 @@ public enum LaunchAnimationRenderer {
         return 1.0
     }
 
-    // MARK: - Part 2: concentric ring clusters
+    // MARK: - Part 2: the ring logo
 
-    static func drawClusters(_ ctx: CGContext, t: Double, scale: Double, ox: Double, oy: Double) {
+    static func drawCluster(_ ctx: CGContext, t: Double, size: CGSize) {
         let tables = LaunchAnimationData.tables
         let ft = t * 30.0 + 1.0
+        let w = Double(size.width)
+        let h = Double(size.height)
+        // The logo is sized against the shorter screen edge rather than the
+        // 1920x1080 reference frame, so it fills a portrait screen instead of
+        // shrinking into a strip across the middle of it.
+        let scale = logoFill * min(w, h) / logoDiameter
+        let cx = w * 0.5
+        let cy = h * 0.5
 
-        for (ci, cluster) in clusters.enumerated() {
-            let cs = sample(tables.scale[ci], ft: ft,
-                            start: LaunchAnimationData.ringFrameStart) / cluster.nominalOuter
-            let cx = ox + cluster.cx * scale
-            let cy = oy + cluster.cy * scale
+        let cs = sample(tables.scale[0], ft: ft,
+                        start: LaunchAnimationData.ringFrameStart) / cluster.nominalOuter
 
-            let pop = easeOutBack(clamp01((t - cluster.dotAppear) / 0.22))
-            if pop > 0.02 {
-                fillCircle(ctx, cx, cy, cluster.dotRadius * cs * pop * scale, cream)
-            }
-
-            for i in 0 ..< cluster.ringCount {
-                let idx = cluster.firstRing + i
-                let span = sample(tables.span[idx], ft: ft,
-                                  start: LaunchAnimationData.ringFrameStart)
-                let cover = sample(tables.cover[idx], ft: ft,
-                                   start: LaunchAnimationData.ringFrameStart)
-                if cover < 0.02 || span < 1.0 { continue }
-                let gap = sample(tables.gap[idx], ft: ft,
-                                 start: LaunchAnimationData.ringFrameStart)
-                let radius = sample(tables.radius[idx], ft: ft,
-                                    start: LaunchAnimationData.radiusFrameStart)
-                let spec = LaunchAnimationData.rings[idx]
-                drawArc(ctx, cx: cx, cy: cy,
-                        radius: radius * scale,
-                        lineWidth: spec.width * scale,
-                        color: arcColors[spec.colorIndex],
-                        span: span, gapCenter: gap)
-            }
+        let pop = easeOutBack(clamp01((t - cluster.dotAppear) / 0.22))
+        if pop > 0.02 {
+            fillCircle(ctx, cx, cy, cluster.dotRadius * cs * pop * scale, cream)
         }
 
-        // three cream accent dots sharing one 120-degree symmetric orbit
-        let phase = sample(tables.speckPhase, ft: ft,
-                           start: LaunchAnimationData.speckFrameStart)
-        let grow = clamp01((t - speckStart) / speckGrow)
-        if grow > 0.0 {
-            let r = speckRadius * grow * scale
-            for k in 0 ..< 3 {
-                let a = (phase + 120.0 * Double(k)) * Double.pi / 180.0
-                let x = ox + (refCX + speckOrbit * cos(a)) * scale
-                let y = oy + (refCY + speckOrbit * sin(a)) * scale
-                fillCircle(ctx, x, y, r, cream)
-            }
+        for i in 0 ..< cluster.ringCount {
+            let idx = cluster.firstRing + i
+            let cover = sample(tables.cover[idx], ft: ft,
+                               start: LaunchAnimationData.ringFrameStart)
+            if cover < 0.02 { continue }
+            let radius = sample(tables.radius[idx], ft: ft,
+                                start: LaunchAnimationData.radiusFrameStart)
+            let spec = LaunchAnimationData.rings[idx]
+            // The cover table ramps 0 -> 1 as each ring arrives. It used to gate
+            // visibility only; now it thickens the stroke from nothing, so a
+            // ring is a complete circle for its whole time on screen. The
+            // floor of one device pixel keeps the very first frames from
+            // rasterising into a broken hairline.
+            drawRing(ctx, cx: cx, cy: cy, radius: radius * scale,
+                     lineWidth: max(1.0, spec.width * clamp01(cover) * scale),
+                     color: arcColors[spec.colorIndex])
         }
     }
 
-    static func drawArc(_ ctx: CGContext, cx: Double, cy: Double, radius: Double,
-                        lineWidth: Double, color: RGB, span: Double, gapCenter: Double) {
-        if span <= 0.5 { return }
-
-        // The measured span already includes the two round caps, so the stroked
-        // sweep has to be shortened by half a cap on each side.
-        let capDegrees = lineWidth * 0.5 / max(radius, 1.0) * 180.0 / Double.pi
-        let sweep = max(0.0, min(span, 360.0) - 2.0 * capDegrees)
-
-        if sweep < 0.4 {
-            let a = (gapCenter + 180.0) * Double.pi / 180.0
-            fillCircle(ctx, cx + radius * cos(a), cy + radius * sin(a), lineWidth * 0.5, color)
-            return
-        }
-
+    static func drawRing(_ ctx: CGContext, cx: Double, cy: Double, radius: Double,
+                         lineWidth: Double, color: RGB) {
+        guard lineWidth > 0.2, radius > 0.5 else { return }
         ctx.setStrokeColor(color.cgColor)
         ctx.setLineWidth(lineWidth)
-
-        if span >= 359.5 {
-            ctx.setLineCap(.butt)
-            ctx.strokeEllipse(in: CGRect(x: cx - radius, y: cy - radius,
-                                         width: radius * 2.0, height: radius * 2.0))
-            return
-        }
-
-        ctx.setLineCap(.round)
-        let start = (gapCenter + 180.0 - span * 0.5) * Double.pi / 180.0
-        ctx.beginPath()
-        ctx.addArc(center: CGPoint(x: cx, y: cy),
-                   radius: radius,
-                   startAngle: start,
-                   endAngle: start + sweep * Double.pi / 180.0,
-                   clockwise: false)
-        ctx.strokePath()
-    }
-
-    // MARK: - Part 3: amber panel exit
-
-    static func drawAmberPanel(_ ctx: CGContext, t: Double, size: CGSize, scale: Double,
-                               ox: Double, oy: Double) {
-        let x0 = wipeX(t)
-        let topX = ox + x0 * scale - wipeSlope * oy
-        let h = Double(size.height)
-        let bottomX = topX + wipeSlope * h
-        let right = Double(size.width) + 60.0
-
-        ctx.setFillColor(amber.cgColor)
-        ctx.beginPath()
-        ctx.move(to: CGPoint(x: topX, y: 0))
-        ctx.addLine(to: CGPoint(x: right, y: 0))
-        ctx.addLine(to: CGPoint(x: right, y: h))
-        ctx.addLine(to: CGPoint(x: bottomX, y: h))
-        ctx.closePath()
-        ctx.fillPath()
-    }
-
-    static func wipeX(_ t: Double) -> Double {
-        let table = wipeOffset
-        if t <= table[0].0 { return table[0].1 }
-        for i in 0 ..< (table.count - 1) {
-            let t0 = table[i].0
-            let x0 = table[i].1
-            let t1 = table[i + 1].0
-            let x1 = table[i + 1].1
-            if t >= t0 && t <= t1 {
-                return x0 + (x1 - x0) * (t - t0) / (t1 - t0)
-            }
-        }
-        return table[table.count - 1].1
+        ctx.setLineCap(.butt)
+        ctx.strokeEllipse(in: CGRect(x: cx - radius, y: cy - radius,
+                                     width: radius * 2.0, height: radius * 2.0))
     }
 
     // MARK: - Sampling helpers
@@ -524,24 +440,21 @@ final class DisplayLinkClock: ObservableObject {
 
 /// SwiftUI host for `LaunchAnimationRenderer`.
 public struct LaunchAnimationView: View {
-    public var includeEndWipe: Bool
     public var onComplete: (() -> Void)?
 
     #if canImport(UIKit)
     @StateObject private var clock: DisplayLinkClock
 
-    public init(includeEndWipe: Bool = true, onComplete: (() -> Void)? = nil) {
-        self.includeEndWipe = includeEndWipe
+    public init(onComplete: (() -> Void)? = nil) {
         self.onComplete = onComplete
-        let dur = includeEndWipe ? LaunchAnimationRenderer.duration : 6.60
-        _clock = StateObject(wrappedValue: DisplayLinkClock(duration: dur, onComplete: onComplete))
+        _clock = StateObject(wrappedValue: DisplayLinkClock(duration: LaunchAnimationRenderer.duration,
+                                                            onComplete: onComplete))
     }
 
     public var body: some View {
         Canvas { context, size in
             context.withCGContext { cg in
-                LaunchAnimationRenderer.draw(in: cg, size: size, t: clock.elapsed,
-                                             includeEndWipe: includeEndWipe)
+                LaunchAnimationRenderer.draw(in: cg, size: size, t: clock.elapsed)
             }
         }
         .ignoresSafeArea()
@@ -552,20 +465,17 @@ public struct LaunchAnimationView: View {
     @State private var startDate = Date()
     @State private var didNotify = false
 
-    public init(includeEndWipe: Bool = true, onComplete: (() -> Void)? = nil) {
-        self.includeEndWipe = includeEndWipe
+    public init(onComplete: (() -> Void)? = nil) {
         self.onComplete = onComplete
     }
 
     public var body: some View {
-        let dur = includeEndWipe ? LaunchAnimationRenderer.duration : 6.60
+        let dur = LaunchAnimationRenderer.duration
         TimelineView(.animation) { timeline in
             let elapsed = max(0, timeline.date.timeIntervalSince(startDate))
             Canvas { context, size in
                 context.withCGContext { cg in
-                    LaunchAnimationRenderer.draw(in: cg, size: size,
-                                                 t: min(elapsed, dur),
-                                                 includeEndWipe: includeEndWipe)
+                    LaunchAnimationRenderer.draw(in: cg, size: size, t: min(elapsed, dur))
                 }
             }
             .ignoresSafeArea()
