@@ -171,6 +171,12 @@ public enum LaunchAnimationRenderer {
     /// Brand-logo badges run at the previous version's flag size (the old
     /// `coloredRest = 64`), i.e. visibly smaller than the enlarged flags.
     static let logoRadius: Double = 64.0
+    /// Logos must stay legible from the moment they appear. Sharing the tiny
+    /// `seedRadius` made them shrink to ~8 px on a portrait screen - an
+    /// unreadable colour smudge. Give them their own, larger seed size so the
+    /// badge is recognisable throughout, with the wave still swelling it to
+    /// `logoRadius`.
+    static let logoSeedRadius: Double = 48.0
     static let darkPeak = 13.0
     /// The wave crest reaches radius `dd` at `1.49 + 0.0445 * dd` seconds.
     static let peakBase = 1.49
@@ -433,15 +439,15 @@ public enum LaunchAnimationRenderer {
                     fillCircle(ctx, cx, cy, seedRadius * seed * scale, navy)
                 } else {
                     // Brand-logo badge in place of the navy dot. It follows the
-                    // same wave timing but peaks at the previous flag size
-                    // (logoRadius) rather than the tiny darkPeak dot.
-                    var r = seedRadius + (logoRadius - seedRadius) * rise
+                    // same wave timing but never shrinks below logoSeedRadius,
+                    // so the mark stays recognisable from the first frame.
+                    var r = logoSeedRadius + (logoRadius - logoSeedRadius) * rise
                     if t > peak {
                         let u = min(1.0, (t - peak) / 0.21)
-                        r = seedRadius + (logoRadius - seedRadius) * (1.0 - easeOutCubic(u))
+                        r = logoSeedRadius + (logoRadius - logoSeedRadius) * (1.0 - easeOutCubic(u))
                     }
                     drawLogo(ctx, index: logoIndex(col: col, row: row),
-                             cx: cx, cy: cy, radius: r * seed * scale, alpha: seed)
+                             cx: cx, cy: cy, radius: r * scale, alpha: seed)
                 }
             }
         }
