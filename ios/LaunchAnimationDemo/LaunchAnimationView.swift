@@ -356,13 +356,18 @@ public enum LaunchAnimationRenderer {
 
     /// Paint a transparent brand PNG in the cell formerly filled by a navy
     /// dot. `alpha` follows the radial seed; `radius` follows the wave crest.
+    /// Both callers hand us a y-down context, but CGImage draws in a y-up
+    /// image space, so flip locally around the cell centre or the badge ends
+    /// up upside down (exactly the fix `drawFlag` applies to CoreText).
     static func drawLogo(_ ctx: CGContext, index: Int, cx: Double, cy: Double,
                          radius: Double, alpha: Double) {
         guard radius > 1.0, let image = logoImage(index) else { return }
         let side = radius * 2.0
         ctx.saveGState()
         ctx.setAlpha(CGFloat(clamp01(alpha)))
-        ctx.draw(image, in: CGRect(x: cx - radius, y: cy - radius,
+        ctx.translateBy(x: CGFloat(cx), y: CGFloat(cy))
+        ctx.scaleBy(x: 1.0, y: -1.0)
+        ctx.draw(image, in: CGRect(x: -radius, y: -radius,
                                    width: side, height: side))
         ctx.restoreGState()
     }
