@@ -140,7 +140,7 @@ public enum LaunchAnimationRenderer {
     static let refH: Double = 1080.0
     static let refCX: Double = 959.5
     static let refCY: Double = 539.5
-    static let pitch: Double = 132.0
+    static let pitch: Double = 150.0
 
     /// The reference grid is 15 x 9 with clear margins of 190 px left/right and
     /// 100 px top/bottom. Screens taller or wider than 16:9 keep those margins
@@ -148,10 +148,6 @@ public enum LaunchAnimationRenderer {
     /// sitting in a band across the middle of it.
     static let refHalfCols = 7
     static let refHalfRows = 4
-    static let refMarginX = 70.0
-    /// Slightly negative so a portrait screen gains one more row and the grid
-    /// bleeds off the top/bottom edges instead of leaving a bare band.
-    static let refMarginY = -10.0
     /// Farthest cell from the centre in the reference grid, sqrt(7^2 + 4^2).
     /// The wave timing is keyed to distance in cells, so it is rescaled by this
     /// over the actual farthest cell: an extended grid then runs on exactly the
@@ -319,13 +315,14 @@ public enum LaunchAnimationRenderer {
 
     static func drawCells(_ ctx: CGContext, t: Double, scale: Double, ox: Double, oy: Double,
                           size: CGSize) {
-        // How many cells fit between the centre and the screen edge, keeping
-        // the reference's clear margin. On 16:9 this lands exactly on 7 and 4,
-        // i.e. the measured 15x9 grid; a portrait phone gets extra rows.
-        let reachX = Double(size.width) * 0.5 / scale - refMarginX
-        let reachY = Double(size.height) * 0.5 / scale - refMarginY
-        let halfCols = max(refHalfCols, Int(floor(reachX / pitch)))
-        let halfRows = max(refHalfRows, Int(floor(reachY / pitch)))
+        // Fit the grid to the actual screen so the outermost cells sit just
+        // past the edge (half a dot bleeding off). Deriving from the viewport
+        // instead of a fixed 15x9 keeps the field full on any aspect ratio,
+        // and leaves `gap = pitch - 2*r` as breathing room between flags.
+        let dotR = coloredRest * scale
+        let stepPx = pitch * scale
+        let halfCols = max(3, Int(floor((Double(size.width) * 0.5 - dotR * 0.5) / stepPx)))
+        let halfRows = max(3, Int(floor((Double(size.height) * 0.5 - dotR * 0.5) / stepPx)))
 
         // Wave timing is keyed to distance in cells, and the reference only
         // ever reaches sqrt(7^2+4^2). Rescaling keeps an extended grid on the
