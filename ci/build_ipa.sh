@@ -45,6 +45,7 @@ for MIN in $CANDIDATES; do
         -framework UIKit \
         -framework SwiftUI \
         -framework QuartzCore \
+        -framework ImageIO \
         -framework Foundation >> "$LOG" 2>&1; then
     TARGET_OS="$MIN"
     say "✅ Compiled successfully with min iOS $MIN"
@@ -81,6 +82,8 @@ cp "$BIN" "$APP/"
 cp "$SRC/Info.plist" "$APP/"
 cp "$SRC/Assets/AppIcon60x60@2x.png" "$APP/"
 cp "$SRC/Assets/AppIcon60x60@3x.png" "$APP/"
+# Brand-logo badges for the dark grid cells (100 transparent 256x256 PNGs).
+cp -R "$SRC/Logos" "$APP/"
 printf 'APPL????' > "$APP/PkgInfo"
 
 PB=/usr/libexec/PlistBuddy

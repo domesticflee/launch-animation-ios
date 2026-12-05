@@ -19,6 +19,7 @@ swiftc -O -DHEADLESS_VIDEO_RENDER \
   -framework CoreGraphics \
   -framework AVFoundation \
   -framework Foundation \
+  -framework ImageIO \
   -o "$OUT/render_video" 2>&1 | tee -a "$LOG"
 
 "$OUT/render_video" "$OUT" 2>&1 | tee -a "$LOG"

@@ -9,6 +9,9 @@ import UIKit
 #if canImport(CoreText)
 import CoreText
 #endif
+#if canImport(ImageIO)
+import ImageIO
+#endif
 
 /// Frame-accurate re-creation of `Video Project 8.mp4` (1920x1080, 30 fps, 7.13 s),
 /// with the ending restyled.
@@ -140,7 +143,7 @@ public enum LaunchAnimationRenderer {
     static let refH: Double = 1080.0
     static let refCX: Double = 959.5
     static let refCY: Double = 539.5
-    static let pitch: Double = 150.0
+    static let pitch: Double = 230.0
 
     /// The reference grid is 15 x 9 with clear margins of 190 px left/right and
     /// 100 px top/bottom. Screens taller or wider than 16:9 keep those margins
@@ -163,8 +166,11 @@ public enum LaunchAnimationRenderer {
 
     /// Seed radius of every grid dot before the wave reaches it.
     static let seedRadius = 6.9
-    static let coloredPeak = 70.0
-    static let coloredRest = 64.0
+    static let coloredPeak = 88.0
+    static let coloredRest = 80.0
+    /// Brand-logo badges run at the previous version's flag size (the old
+    /// `coloredRest = 64`), i.e. visibly smaller than the enlarged flags.
+    static let logoRadius: Double = 64.0
     static let darkPeak = 13.0
     /// The wave crest reaches radius `dd` at `1.49 + 0.0445 * dd` seconds.
     static let peakBase = 1.49
@@ -311,6 +317,61 @@ public enum LaunchAnimationRenderer {
         return flagCodes[h % flagCodes.count]
     }
 
+    // MARK: - Brand logo badges (part 1 dark cells)
+
+    static let logoCount = 100
+    /// `CGImage?` values let us cache a failed lookup as nil too, so a missing
+    /// file is not re-probed on every frame of every export.
+    static var logoCache: [Int: CGImage?] = [:]
+
+    /// Locate a numbered logo PNG in the iOS app bundle and on disk for the
+    /// headless macOS exporter. Both builds compile this same renderer; under
+    /// `-DHEADLESS_VIDEO_RENDER` `#filePath` points at the repo source tree.
+    static func logoImage(_ index: Int) -> CGImage? {
+        if let cached = logoCache[index] { return cached }
+        let name = String(format: "logo_%03d", index % logoCount)
+        var candidates: [URL] = []
+        if let u = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Logos") {
+            candidates.append(u)
+        }
+        #if HEADLESS_VIDEO_RENDER
+        let srcDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        candidates.append(srcDir.appendingPathComponent("Logos/\(name).png"))
+        #endif
+        candidates.append(URL(fileURLWithPath: "ios/LaunchAnimationDemo/Logos/\(name).png"))
+        candidates.append(URL(fileURLWithPath: "Logos/\(name).png"))
+
+        var found: CGImage?
+        for u in candidates {
+            guard FileManager.default.fileExists(atPath: u.path) else { continue }
+            if let source = CGImageSourceCreateWithURL(u as CFURL, nil),
+               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                found = image
+                break
+            }
+        }
+        logoCache[index] = found
+        return found
+    }
+
+    /// Paint a transparent brand PNG in the cell formerly filled by a navy
+    /// dot. `alpha` follows the radial seed; `radius` follows the wave crest.
+    static func drawLogo(_ ctx: CGContext, index: Int, cx: Double, cy: Double,
+                         radius: Double, alpha: Double) {
+        guard radius > 1.0, let image = logoImage(index) else { return }
+        let side = radius * 2.0
+        ctx.saveGState()
+        ctx.setAlpha(CGFloat(clamp01(alpha)))
+        ctx.draw(image, in: CGRect(x: cx - radius, y: cy - radius,
+                                   width: side, height: side))
+        ctx.restoreGState()
+    }
+
+    /// Deterministic brand per dark cell; the 100 logos cycle before repeating.
+    static func logoIndex(col: Int, row: Int) -> Int {
+        abs(col * 197 + row * 443 + 104729) % logoCount
+    }
+
     // MARK: - Part 1: dot grid + centre disc
 
     static func drawCells(_ ctx: CGContext, t: Double, scale: Double, ox: Double, oy: Double,
@@ -366,13 +427,16 @@ public enum LaunchAnimationRenderer {
                     }
                     fillCircle(ctx, cx, cy, seedRadius * seed * scale, navy)
                 } else {
-                    // small navy dot that pulses as the wave passes
-                    var r = seedRadius + (darkPeak - seedRadius) * rise
+                    // Brand-logo badge in place of the navy dot. It follows the
+                    // same wave timing but peaks at the previous flag size
+                    // (logoRadius) rather than the tiny darkPeak dot.
+                    var r = seedRadius + (logoRadius - seedRadius) * rise
                     if t > peak {
                         let u = min(1.0, (t - peak) / 0.21)
-                        r = seedRadius + (darkPeak - seedRadius) * (1.0 - easeOutCubic(u))
+                        r = seedRadius + (logoRadius - seedRadius) * (1.0 - easeOutCubic(u))
                     }
-                    fillCircle(ctx, cx, cy, r * seed * scale, navy)
+                    drawLogo(ctx, index: logoIndex(col: col, row: row),
+                             cx: cx, cy: cy, radius: r * seed * scale, alpha: seed)
                 }
             }
         }
