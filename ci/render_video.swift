@@ -44,10 +44,16 @@ func renderMP4(outputPath: String, width: Int, height: Int, fps: Int32 = 60, dur
     writer.startSession(atSourceTime: .zero)
 
     let totalFrames = Int(round(duration * Double(fps)))
-    let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    // Draw straight into the space the writer is tagged with. Handing it sRGB
+    // pixels while the stream says BT.709 makes AVFoundation re-encode the
+    // transfer curve, which shifts flat fills by 1-3 levels. Here the values
+    // we write are the values that come back out of the decoder.
+    let colorSpace = CGColorSpace(name: CGColorSpace.itur_709) ?? CGColorSpaceCreateDeviceRGB()
+    LaunchAnimationRenderer.drawingSpace = colorSpace
+    LaunchAnimationRenderer.antialiasing = false
     let size = CGSize(width: width, height: height)
 
-    for frame in 0...totalFrames {
+    for frame in 0 ..< totalFrames {
         while !input.isReadyForMoreMediaData {
             Thread.sleep(forTimeInterval: 0.002)
         }
@@ -90,15 +96,15 @@ func renderMP4(outputPath: String, width: Int, height: Int, fps: Int32 = 60, dur
     if let err = writer.error {
         throw err
     }
-    print("Rendered \(outputPath) (\(width)x\(height) @ \(fps)fps, \(totalFrames + 1) frames)")
+    print("Rendered \(outputPath) (\(width)x\(height) @ \(fps)fps, \(totalFrames) frames)")
 }
 
 @main
 struct RenderCLI {
     static func main() throws {
         let outDir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "."
-        // 30 fps at source resolution: frame i can be compared 1:1 against
-        // frame i+1 of the original 30 fps reference video.
+        // 30 fps at source resolution, so frame i here is frame i of the
+        // reference clip too: both start at t = 0 and both run 214 frames.
         try renderMP4(outputPath: "\(outDir)/LaunchAnimationDemo-1080p-30fps.mp4",
                       width: 1920, height: 1080, fps: 30)
         try renderMP4(outputPath: "\(outDir)/LaunchAnimationDemo-1080p-60fps.mp4",

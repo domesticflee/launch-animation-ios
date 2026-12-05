@@ -43,10 +43,10 @@ public enum LaunchAnimationRenderer {
         /// `CGColor(red:green:blue:alpha:)` would put it in the generic RGB
         /// space (gamma 1.8) and CoreGraphics would then convert it to the
         /// output space, lifting every value - navy 18,25,51 came out as
-        /// 23,35,66. Declaring sRGB explicitly keeps the pixels exact.
+        /// 23,35,66. Declaring the space explicitly keeps the pixels exact.
         public var cgColor: CGColor {
             let comps: [CGFloat] = [CGFloat(r / 255.0), CGFloat(g / 255.0), CGFloat(b / 255.0), 1.0]
-            if let exact = CGColor(colorSpace: LaunchAnimationRenderer.sRGB, components: comps) {
+            if let exact = CGColor(colorSpace: LaunchAnimationRenderer.drawingSpace, components: comps) {
                 return exact
             }
             return CGColor(red: r / 255.0, green: g / 255.0, blue: b / 255.0, alpha: 1.0)
@@ -55,6 +55,25 @@ public enum LaunchAnimationRenderer {
 
     public static let sRGB: CGColorSpace =
         CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
+    /// Colour space used to build every `RGB` this renderer draws with.
+    ///
+    /// On device this stays sRGB, which is what the screen wants. The headless
+    /// video renderer swaps it for BT.709 so the component values reach
+    /// `AVAssetWriter` untouched: feeding a sRGB buffer while tagging the
+    /// stream BT.709 makes the writer re-encode the transfer curve, which
+    /// costs 1-3 levels per channel. That was the last systematic colour
+    /// error in the export (cream lost 3 levels in green, red/blue 2).
+    public static var drawingSpace: CGColorSpace = LaunchAnimationRenderer.sRGB
+
+    /// The reference master was rasterised without antialiasing: at 1080p the
+    /// centre disc changes from navy to cream in a single pixel, with no
+    /// half-covered pixel in between. CoreGraphics always antialiases, which
+    /// leaves a 50 %-coverage pixel on every silhouette edge - the one-pixel
+    /// ring that dominated the frame-by-frame diff. Turning it off here makes
+    /// the edges land the way the reference does. The app keeps it on: it
+    /// draws at 3x, where the smoothing is invisible and looks better.
+    public static var antialiasing = true
 
     public static let cream = RGB(0xF3EDE1)
     public static let navy  = RGB(0x121933)
@@ -157,8 +176,8 @@ public enum LaunchAnimationRenderer {
         let oy = h * 0.5 - refH * 0.5 * scale
         let frame = CGRect(x: 0, y: 0, width: size.width, height: size.height)
 
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(antialiasing)
+        ctx.setAllowsAntialiasing(antialiasing)
 
         if t < phase1End {
             ctx.setFillColor(cream.cgColor)
