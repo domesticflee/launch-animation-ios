@@ -583,7 +583,13 @@ public enum LaunchAnimationRenderer {
         for (text, semibold, color, tracking) in segments {
             let font = wordmarkFont(size: fs, semibold: semibold)
             for ch in text {
-                let attrs: [CFString: Any] = [kCTFontAttributeName: font]
+                // CoreText paints glyphs black when the run carries no explicit
+                // foreground colour, so the palette colour has to go on the
+                // attributed string; the fade-in stays on the context alpha.
+                let attrs: [CFString: Any] = [
+                    kCTFontAttributeName: font,
+                    kCTForegroundColorAttributeName: color.cgColor,
+                ]
                 guard let attr = CFAttributedStringCreate(nil, String(ch) as CFString,
                                                           attrs as CFDictionary) else { continue }
                 let line = CTLineCreateWithAttributedString(attr)
