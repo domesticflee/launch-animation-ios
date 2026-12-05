@@ -39,10 +39,22 @@ public enum LaunchAnimationRenderer {
             b = Double(hex & 0xFF)
         }
 
+        /// The palette values are sRGB. Building the colour with
+        /// `CGColor(red:green:blue:alpha:)` would put it in the generic RGB
+        /// space (gamma 1.8) and CoreGraphics would then convert it to the
+        /// output space, lifting every value - navy 18,25,51 came out as
+        /// 23,35,66. Declaring sRGB explicitly keeps the pixels exact.
         public var cgColor: CGColor {
-            CGColor(red: r / 255.0, green: g / 255.0, blue: b / 255.0, alpha: 1.0)
+            let comps: [CGFloat] = [CGFloat(r / 255.0), CGFloat(g / 255.0), CGFloat(b / 255.0), 1.0]
+            if let exact = CGColor(colorSpace: LaunchAnimationRenderer.sRGB, components: comps) {
+                return exact
+            }
+            return CGColor(red: r / 255.0, green: g / 255.0, blue: b / 255.0, alpha: 1.0)
         }
     }
+
+    public static let sRGB: CGColorSpace =
+        CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
 
     public static let cream = RGB(0xF3EDE1)
     public static let navy  = RGB(0x121933)
@@ -224,10 +236,10 @@ public enum LaunchAnimationRenderer {
     }
 
     static func drawCenterDisc(_ ctx: CGContext, t: Double, scale: Double, ox: Double, oy: Double) {
-        let appear = easeOutCubic((t - 0.005) / 0.025)
-        guard appear > 0.01 else { return }
+        // The reference already shows the full r=52 disc on its very first
+        // frame, so there is no ease-in here.
         let pulse = 2.5 * sin(Double.pi * clamp01((t - 1.25) / 0.70))
-        let r = (centerRadius(t) + pulse) * appear
+        let r = centerRadius(t) + pulse
         fillCircle(ctx, ox + refCX * scale, oy + refCY * scale, r * scale, navy)
     }
 

@@ -18,6 +18,13 @@ func renderMP4(outputPath: String, width: Int, height: Int, fps: Int32 = 60, dur
             AVVideoAverageBitRateKey: 8_000_000,
             AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
         ],
+        // Tag the stream so decoders cannot guess a different matrix/primaries
+        // than the ones CoreGraphics rendered with.
+        AVVideoColorPropertiesKey: [
+            AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+            AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+            AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+        ],
     ]
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
     input.expectsMediaDataInRealTime = false
@@ -37,7 +44,7 @@ func renderMP4(outputPath: String, width: Int, height: Int, fps: Int32 = 60, dur
     writer.startSession(atSourceTime: .zero)
 
     let totalFrames = Int(round(duration * Double(fps)))
-    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     let size = CGSize(width: width, height: height)
 
     for frame in 0...totalFrames {
