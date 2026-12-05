@@ -159,13 +159,20 @@ public enum LaunchAnimationRenderer {
     }
 
     static let clusters: [Cluster] = [
-        Cluster(cx: 959.5, cy: 539.5, dotRadius: 22.0, dotAppear: 3.30,
+        Cluster(cx: 959.5, cy: 539.5, dotRadius: 25.0, dotAppear: 3.30,
                 nominalOuter: 416.0, firstRing: 0, ringCount: 7),
-        Cluster(cx: 274.5, cy: 539.5, dotRadius: 16.0, dotAppear: 3.62,
+        Cluster(cx: 274.5, cy: 539.5, dotRadius: 17.0, dotAppear: 3.62,
                 nominalOuter: 174.0, firstRing: 7, ringCount: 4),
-        Cluster(cx: 1639.5, cy: 539.5, dotRadius: 17.0, dotAppear: 3.50,
+        Cluster(cx: 1639.5, cy: 539.5, dotRadius: 19.0, dotAppear: 3.50,
                 nominalOuter: 175.5, firstRing: 11, ringCount: 3)
     ]
+
+    /// Measured against the decoded master, every ring in every cluster came
+    /// out about 5% thinner than the reference, and the three centre dots
+    /// 1-3 px too small. The original's ring widths are essentially constant
+    /// per cluster (~27 / ~19 / ~21 px), so a single scale on the tabulated
+    /// widths closes the gap without disturbing the per-frame radii.
+    static let ringWidthScale = 1.05
 
     static let speckOrbit = 470.0
     static let speckRadius = 10.0
@@ -338,7 +345,7 @@ public enum LaunchAnimationRenderer {
                 let spec = LaunchAnimationData.rings[idx]
                 drawArc(ctx, cx: cx, cy: cy,
                         radius: radius * scale,
-                        lineWidth: spec.width * scale,
+                        lineWidth: spec.width * ringWidthScale * scale,
                         color: arcColors[spec.colorIndex],
                         span: span, gapCenter: gap)
             }
