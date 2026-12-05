@@ -19,7 +19,6 @@ swiftc -O -DHEADLESS_VIDEO_RENDER \
   -framework CoreGraphics \
   -framework AVFoundation \
   -framework Foundation \
-  -framework ImageIO \
   -o "$OUT/render_video" 2>&1 | tee -a "$LOG"
 
 "$OUT/render_video" "$OUT" 2>&1 | tee -a "$LOG"
@@ -96,6 +95,8 @@ sleep 2.8
 xcrun simctl io "$SIM_UDID" screenshot "$OUT/sim_part2_rings.png" 2>>"$LOG" || true
 sleep 3.0
 xcrun simctl io "$SIM_UDID" screenshot "$OUT/sim_end.png" 2>>"$LOG" || true
+sleep 1.8
+xcrun simctl io "$SIM_UDID" screenshot "$OUT/sim_outro.png" 2>>"$LOG" || true
 
 kill "$APP_LAUNCH_PID" 2>/dev/null || true
 xcrun simctl shutdown "$SIM_UDID" 2>/dev/null || true

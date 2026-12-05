@@ -5,7 +5,8 @@ import Foundation
 // Compiles alongside LaunchAnimationView.swift on macOS to export drop-free 60fps MP4 videos
 // from the exact same CoreGraphics renderer used by the iOS app.
 
-func renderMP4(outputPath: String, width: Int, height: Int, fps: Int32 = 60, duration: Double = 7.1333) throws {
+func renderMP4(outputPath: String, width: Int, height: Int, fps: Int32 = 60,
+              duration: Double = LaunchAnimationRenderer.duration) throws {
     let url = URL(fileURLWithPath: outputPath)
     try? FileManager.default.removeItem(at: url)
 
@@ -115,7 +116,8 @@ struct RenderCLI {
     static func main() throws {
         let outDir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "."
         // 30 fps at source resolution, so frame i here is frame i of the
-        // reference clip too: both start at t = 0 and both run 214 frames.
+        // reference clip too: both start at t = 0 and part 1 runs 214 frames.
+        // The clip is longer than the reference because of the outro lockup.
         try renderMP4(outputPath: "\(outDir)/LaunchAnimationDemo-1080p-30fps.mp4",
                       width: 1920, height: 1080, fps: 30)
         try renderMP4(outputPath: "\(outDir)/LaunchAnimationDemo-1080p-60fps.mp4",

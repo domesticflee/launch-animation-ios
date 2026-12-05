@@ -9,9 +9,6 @@ import UIKit
 #if canImport(CoreText)
 import CoreText
 #endif
-#if canImport(ImageIO)
-import ImageIO
-#endif
 
 /// Frame-accurate re-creation of `Video Project 8.mp4` (1920x1080, 30 fps, 7.13 s),
 /// with the ending restyled.
@@ -22,13 +19,16 @@ import ImageIO
 /// iOS app and the headless 60 fps exporter used to verify parity.
 ///
 /// Timeline
-///   0.00 - 0.03  blank cream
-///   0.03 - 3.43  cream field, dot grid filling the whole screen, expanding navy disc
+///   0.00 - 0.03  blank paper
+///   0.03 - 3.43  white field, dot grid filling the whole screen, expanding navy disc
 ///   0.26 - 1.20  grid seeds pop in, radially from the centre
-///   1.20 - 2.05  colour wave: dots swell to r=56 and settle at r=51.9
+///   1.20 - 2.05  colour wave: dots swell to r=70 and settle at r=64
 ///   2.43 - 3.05  dots shrink back inwards
 ///   2.90 - 3.43  navy disc expands and swallows the frame
 ///   3.23 - 7.13  one concentric ring cluster, each ring drawn as a growing arc
+///   7.13 - 8.13  outro: the finished logo lifts and shrinks into its lockup spot
+///   7.88 - 8.93  outro: the wordmark rises in character by character, then a rule
+///   8.93 - 9.60  hold on the finished lockup
 ///
 /// Differences from the reference, all deliberate:
 ///   * The left and right clusters are dropped; only the centre one is drawn.
@@ -120,7 +120,24 @@ public enum LaunchAnimationRenderer {
     static let arcColors: [RGB] = [cream, red, amber, teal, blue]
     static let cellColors: [RGB] = [red, amber, teal, blue]
 
-    public static let duration: Double = 7.1333
+    public static let duration: Double = 9.6
+
+    // MARK: - Outro (logo lockup + wordmark)
+
+    /// The ring logo has finished drawing at 7.1333 s (source frame 214, the last
+    /// entry in the baked tables). From there the finished mark lifts towards the
+    /// upper part of the screen while shrinking, settling into a lockup with the
+    /// wordmark underneath it.
+    static let outroStart = 7.1333
+    /// The lift is eased at both ends so the logo leaves and arrives at rest.
+    static let outroMoveDuration = 1.0
+    /// The wordmark starts while the logo is still settling, so the two read as
+    /// one gesture rather than two queued ones.
+    static let outroTextDelay = 0.75
+    static let outroCharStagger = 0.06
+    static let outroCharDuration = 0.45
+    static let outroRuleDelay = 0.45
+    static let outroRuleDuration = 0.60
 
     // MARK: - Post-transition frame rate
     /// After the navy disc has covered the screen, the ring logo is deliberately
@@ -143,7 +160,7 @@ public enum LaunchAnimationRenderer {
     static let refH: Double = 1080.0
     static let refCX: Double = 959.5
     static let refCY: Double = 539.5
-    static let pitch: Double = 230.0
+    static let pitch: Double = 150.0
 
     /// The reference grid is 15 x 9 with clear margins of 190 px left/right and
     /// 100 px top/bottom. Screens taller or wider than 16:9 keep those margins
@@ -166,17 +183,8 @@ public enum LaunchAnimationRenderer {
 
     /// Seed radius of every grid dot before the wave reaches it.
     static let seedRadius = 6.9
-    static let coloredPeak = 88.0
-    static let coloredRest = 80.0
-    /// Brand-logo badges run at the previous version's flag size (the old
-    /// `coloredRest = 64`), i.e. visibly smaller than the enlarged flags.
-    static let logoRadius: Double = 64.0
-    /// Logos must stay legible from the moment they appear. Sharing the tiny
-    /// `seedRadius` made them shrink to ~8 px on a portrait screen - an
-    /// unreadable colour smudge. Give them their own, larger seed size so the
-    /// badge is recognisable throughout, with the wave still swelling it to
-    /// `logoRadius`.
-    static let logoSeedRadius: Double = 48.0
+    static let coloredPeak = 70.0
+    static let coloredRest = 64.0
     static let darkPeak = 13.0
     /// The wave crest reaches radius `dd` at `1.49 + 0.0445 * dd` seconds.
     static let peakBase = 1.49
@@ -323,66 +331,6 @@ public enum LaunchAnimationRenderer {
         return flagCodes[h % flagCodes.count]
     }
 
-    // MARK: - Brand logo badges (part 1 dark cells)
-
-    static let logoCount = 100
-    /// `CGImage?` values let us cache a failed lookup as nil too, so a missing
-    /// file is not re-probed on every frame of every export.
-    static var logoCache: [Int: CGImage?] = [:]
-
-    /// Locate a numbered logo PNG in the iOS app bundle and on disk for the
-    /// headless macOS exporter. Both builds compile this same renderer; under
-    /// `-DHEADLESS_VIDEO_RENDER` `#filePath` points at the repo source tree.
-    static func logoImage(_ index: Int) -> CGImage? {
-        if let cached = logoCache[index] { return cached }
-        let name = String(format: "logo_%03d", index % logoCount)
-        var candidates: [URL] = []
-        if let u = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Logos") {
-            candidates.append(u)
-        }
-        #if HEADLESS_VIDEO_RENDER
-        let srcDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        candidates.append(srcDir.appendingPathComponent("Logos/\(name).png"))
-        #endif
-        candidates.append(URL(fileURLWithPath: "ios/LaunchAnimationDemo/Logos/\(name).png"))
-        candidates.append(URL(fileURLWithPath: "Logos/\(name).png"))
-
-        var found: CGImage?
-        for u in candidates {
-            guard FileManager.default.fileExists(atPath: u.path) else { continue }
-            if let source = CGImageSourceCreateWithURL(u as CFURL, nil),
-               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
-                found = image
-                break
-            }
-        }
-        logoCache[index] = found
-        return found
-    }
-
-    /// Paint a transparent brand PNG in the cell formerly filled by a navy
-    /// dot. `alpha` follows the radial seed; `radius` follows the wave crest.
-    /// Both callers hand us a y-down context, but CGImage draws in a y-up
-    /// image space, so flip locally around the cell centre or the badge ends
-    /// up upside down (exactly the fix `drawFlag` applies to CoreText).
-    static func drawLogo(_ ctx: CGContext, index: Int, cx: Double, cy: Double,
-                         radius: Double, alpha: Double) {
-        guard radius > 1.0, let image = logoImage(index) else { return }
-        let side = radius * 2.0
-        ctx.saveGState()
-        ctx.setAlpha(CGFloat(clamp01(alpha)))
-        ctx.translateBy(x: CGFloat(cx), y: CGFloat(cy))
-        ctx.scaleBy(x: 1.0, y: -1.0)
-        ctx.draw(image, in: CGRect(x: -radius, y: -radius,
-                                   width: side, height: side))
-        ctx.restoreGState()
-    }
-
-    /// Deterministic brand per dark cell; the 100 logos cycle before repeating.
-    static func logoIndex(col: Int, row: Int) -> Int {
-        abs(col * 197 + row * 443 + 104729) % logoCount
-    }
-
     // MARK: - Part 1: dot grid + centre disc
 
     static func drawCells(_ ctx: CGContext, t: Double, scale: Double, ox: Double, oy: Double,
@@ -438,16 +386,13 @@ public enum LaunchAnimationRenderer {
                     }
                     fillCircle(ctx, cx, cy, seedRadius * seed * scale, navy)
                 } else {
-                    // Brand-logo badge in place of the navy dot. It follows the
-                    // same wave timing but never shrinks below logoSeedRadius,
-                    // so the mark stays recognisable from the first frame.
-                    var r = logoSeedRadius + (logoRadius - logoSeedRadius) * rise
+                    // small navy dot that pulses as the wave passes
+                    var r = seedRadius + (darkPeak - seedRadius) * rise
                     if t > peak {
                         let u = min(1.0, (t - peak) / 0.21)
-                        r = logoSeedRadius + (logoRadius - logoSeedRadius) * (1.0 - easeOutCubic(u))
+                        r = seedRadius + (darkPeak - seedRadius) * (1.0 - easeOutCubic(u))
                     }
-                    drawLogo(ctx, index: logoIndex(col: col, row: row),
-                             cx: cx, cy: cy, radius: r * scale, alpha: seed)
+                    fillCircle(ctx, cx, cy, r * seed * scale, navy)
                 }
             }
         }
@@ -520,9 +465,16 @@ public enum LaunchAnimationRenderer {
         // The logo is sized against the shorter screen edge rather than the
         // 1920x1080 reference frame, so it fills a portrait screen instead of
         // shrinking into a strip across the middle of it.
-        let scale = logoFill * min(w, h) / logoDiameter
+        let baseScale = logoFill * min(w, h) / logoDiameter
+
+        // Outro: the finished mark lifts and shrinks into its lockup position.
+        // Position and scale share one eased parameter, so the mark travels in a
+        // straight line instead of arcing.
+        let lift = easeInOutCubic((t - outroStart) / outroMoveDuration)
+        let layout = outroLayout(size: size)
+        let scale = lerp(baseScale, layout.ringScale, lift)
         let cx = w * 0.5
-        let cy = h * 0.5
+        let cy = lerp(h * 0.5, layout.ringCY, lift)
 
         let cs = sample(tables.scale[0], ft: ft,
                         start: LaunchAnimationData.ringFrameStart) / cluster.nominalOuter
@@ -549,6 +501,149 @@ public enum LaunchAnimationRenderer {
                     lineWidth: spec.width * scale,
                     color: arcColors[spec.colorIndex],
                     span: span, gapCenter: gap)
+        }
+
+        drawWordmark(ctx, t: t, size: size, layout: layout)
+    }
+
+    // MARK: - Outro layout
+
+    /// Where the logo and the wordmark end up. Everything is a fraction of the
+    /// shorter screen edge, so the lockup keeps its proportions on a portrait
+    /// phone and on a 16:9 export alike, and the whole group is centred with a
+    /// slight upward bias (optical centre) rather than dead centre.
+    struct OutroLayout {
+        let ringCY: Double
+        let ringScale: Double
+        let textCY: Double
+        let fontSize: Double
+        let ruleY: Double
+        let ruleWidth: Double
+        let ruleThickness: Double
+    }
+
+    static func outroLayout(size: CGSize) -> OutroLayout {
+        let w = Double(size.width)
+        let h = Double(size.height)
+        let m = min(w, h)
+        let diameter = 0.46 * m
+        let gap = 0.075 * m
+        let fontSize = 0.088 * m
+        let lineHeight = fontSize * 1.18
+        let lockup = diameter + gap + lineHeight
+        let top = (h - lockup) * 0.5 - 0.012 * h
+        return OutroLayout(ringCY: top + diameter * 0.5,
+                           ringScale: diameter / logoDiameter,
+                           textCY: top + diameter + gap + lineHeight * 0.5,
+                           fontSize: fontSize,
+                           ruleY: top + diameter + gap + lineHeight * 0.5
+                                  + 0.45 * fontSize + 0.05 * m,
+                           ruleWidth: 0.22 * m,
+                           ruleThickness: max(2.0, 0.0025 * m))
+    }
+
+    // MARK: - Wordmark
+
+    /// PingFang SC is the system Chinese face on both iOS and macOS, so the
+    /// wordmark is identical in the app and in the headless export.
+    /// `CTFontCreateForString` cascades to a face that can actually draw the CJK
+    /// probe string if the named face is unavailable, so the text never degrades
+    /// into tofu boxes.
+    static func wordmarkFont(size: Double, semibold: Bool) -> CTFont {
+        let name = semibold ? "PingFangSC-Semibold" : "PingFangSC-Medium"
+        let base = CTFontCreateWithName(name as CFString, CGFloat(size), nil)
+        let probe = "探针" as CFString
+        return CTFontCreateForString(base, probe, CFRangeMake(0, CFStringGetLength(probe)))
+    }
+
+    /// "探针" set heavy in cream, "Beta1.0" lighter in amber, so the product name
+    /// and the version read as two weights of one line. Each character rises into
+    /// place and fades in on its own stagger; a hairline rule then draws outward
+    /// from the centre to close the lockup.
+    static func drawWordmark(_ ctx: CGContext, t: Double, size: CGSize, layout: OutroLayout) {
+        let start = outroStart + outroTextDelay
+        guard t > start else { return }
+        let cx = Double(size.width) * 0.5
+        let fs = layout.fontSize
+
+        struct Glyph {
+            let line: CTLine
+            let color: RGB
+            let width: Double
+            let tracking: Double
+        }
+
+        let segments: [(String, Bool, RGB, Double)] = [
+            ("探针", true, cream, 0.06),
+            ("Beta1.0", false, amber, 0.02),
+        ]
+
+        var glyphs: [Glyph] = []
+        var total = 0.0
+        for (text, semibold, color, tracking) in segments {
+            let font = wordmarkFont(size: fs, semibold: semibold)
+            for ch in text {
+                let attrs: [CFString: Any] = [kCTFontAttributeName: font]
+                guard let attr = CFAttributedStringCreate(nil, String(ch) as CFString,
+                                                          attrs as CFDictionary) else { continue }
+                let line = CTLineCreateWithAttributedString(attr)
+                let width = Double(CTLineGetTypographicBounds(line, nil, nil, nil))
+                glyphs.append(Glyph(line: line, color: color, width: width, tracking: tracking))
+                total += width + tracking * fs
+            }
+        }
+        // Drop the trailing tracking so the line is optically centred.
+        if let last = glyphs.last { total -= last.tracking * fs }
+
+        // Centre the line on the real glyph outlines rather than on font
+        // metrics: PingFang's ascent/descent include a lot of leading, and
+        // centring on those leaves the text visibly high. Glyph-path bounds are
+        // reliable for ordinary text (they only came back empty for colour
+        // emoji), with the em-box estimate as a fallback.
+        var minY = Double.greatestFiniteMagnitude
+        var maxY = -Double.greatestFiniteMagnitude
+        for g in glyphs {
+            let b = CTLineGetBoundsWithOptions(g.line, .useGlyphPathBounds)
+            guard b.height > 0 else { continue }
+            minY = min(minY, Double(b.minY))
+            maxY = max(maxY, Double(b.maxY))
+        }
+        let glyphMid = minY <= maxY ? (minY + maxY) * 0.5 : 0.37 * fs
+
+        // Both callers hand us a y-down context, so flip into text space around
+        // the line's centre.
+        var x = -total * 0.5
+        for (i, g) in glyphs.enumerated() {
+            let p = clamp01((t - (start + Double(i) * outroCharStagger)) / outroCharDuration)
+            let e = easeOutCubic(p)
+            if e > 0.01 {
+                ctx.saveGState()
+                ctx.translateBy(x: CGFloat(cx), y: CGFloat(layout.textCY))
+                ctx.scaleBy(x: 1.0, y: -1.0)
+                ctx.setAlpha(CGFloat(e))
+                ctx.setFillColor(g.color.cgColor)
+                // Characters rise into place from below, in text space (y up).
+                ctx.textPosition = CGPoint(x: CGFloat(x),
+                                           y: CGFloat(-glyphMid - (1.0 - e) * 0.30 * fs))
+                CTLineDraw(g.line, ctx)
+                ctx.restoreGState()
+            }
+            x += g.width + g.tracking * fs
+        }
+
+        let rp = clamp01((t - (start + outroRuleDelay)) / outroRuleDuration)
+        if rp > 0.01 {
+            let half = layout.ruleWidth * 0.5 * easeOutCubic(rp)
+            ctx.saveGState()
+            ctx.setAlpha(CGFloat(0.35 * min(1.0, rp * 3.0)))
+            ctx.setStrokeColor(cream.cgColor)
+            ctx.setLineWidth(CGFloat(layout.ruleThickness))
+            ctx.setLineCap(.round)
+            ctx.beginPath()
+            ctx.move(to: CGPoint(x: cx - half, y: layout.ruleY))
+            ctx.addLine(to: CGPoint(x: cx + half, y: layout.ruleY))
+            ctx.strokePath()
+            ctx.restoreGState()
         }
     }
 
@@ -616,6 +711,13 @@ public enum LaunchAnimationRenderer {
     static func easeOutCubic(_ t: Double) -> Double {
         let u = clamp01(t)
         return 1.0 - pow(1.0 - u, 3.0)
+    }
+
+    static func easeInOutCubic(_ t: Double) -> Double {
+        let u = clamp01(t)
+        if u < 0.5 { return 4.0 * u * u * u }
+        let v = -2.0 * u + 2.0
+        return 1.0 - pow(v, 3.0) / 2.0
     }
 
     static func easeOutBack(_ t: Double) -> Double {
