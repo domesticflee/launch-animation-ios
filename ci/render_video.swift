@@ -90,7 +90,13 @@ func renderMP4(outputPath: String, width: Int, height: Int, fps: Int32 = 60, dur
 struct RenderCLI {
     static func main() throws {
         let outDir = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "."
-        try renderMP4(outputPath: "\(outDir)/LaunchAnimationDemo-1080p-60fps.mp4", width: 1920, height: 1080, fps: 60)
-        try renderMP4(outputPath: "\(outDir)/LaunchAnimationDemo-portrait-60fps.mp4", width: 1080, height: 1920, fps: 60)
+        // 30 fps at source resolution: frame i can be compared 1:1 against
+        // frame i+1 of the original 30 fps reference video.
+        try renderMP4(outputPath: "\(outDir)/LaunchAnimationDemo-1080p-30fps.mp4",
+                      width: 1920, height: 1080, fps: 30)
+        try renderMP4(outputPath: "\(outDir)/LaunchAnimationDemo-1080p-60fps.mp4",
+                      width: 1920, height: 1080, fps: 60)
+        try renderMP4(outputPath: "\(outDir)/LaunchAnimationDemo-portrait-60fps.mp4",
+                      width: 1080, height: 1920, fps: 60)
     }
 }

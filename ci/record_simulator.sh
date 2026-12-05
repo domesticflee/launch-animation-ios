@@ -14,6 +14,7 @@ say() { echo "$@" | tee -a "$LOG"; }
 say "==== Exporting 60fps exact-frame MP4 from Swift LaunchAnimationRenderer ===="
 swiftc -O -DHEADLESS_VIDEO_RENDER \
   "$SRC/LaunchAnimationView.swift" \
+  "$SRC/LaunchAnimationData.swift" \
   "$ROOT/ci/render_video.swift" \
   -framework CoreGraphics \
   -framework AVFoundation \

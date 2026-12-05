@@ -7,460 +7,426 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Pure CoreGraphics renderer replicating `Video Project 8.mp4` 1:1.
-/// Shared by both the iOS app (`LaunchAnimationView`) and headless 60fps video verification.
+/// Frame-accurate re-creation of `Video Project 8.mp4` (1920x1080, 30 fps, 7.13 s).
+///
+/// Every geometric quantity below was measured from the source frames (radial and
+/// angular scans) rather than eyeballed, and the ring shape / radius / scale
+/// tables are baked into `LaunchAnimationData`. The same renderer drives both the
+/// iOS app and the headless 60 fps exporter used to verify parity.
+///
+/// Timeline
+///   0.00 - 0.03  blank cream
+///   0.03 - 3.43  cream field, 15x9 dot grid, expanding navy disc
+///   0.26 - 1.20  grid seeds pop in, radially from the centre
+///   1.20 - 2.05  colour wave: dots swell to r=56 and settle at r=51.9
+///   2.43 - 3.05  dots shrink back inwards
+///   2.90 - 3.43  navy disc expands and swallows the frame
+///   3.23 - 6.60  three concentric ring clusters + three orbiting accent dots
+///   6.63 - 6.85  hard cut to black
+///   6.85 - 7.03  amber panel sweeps off to the right, revealing the rings again
 public enum LaunchAnimationRenderer {
+
+    // MARK: - Palette (sampled from the source video)
+
     public struct RGB {
-        public let r: CGFloat
-        public let g: CGFloat
-        public let b: CGFloat
+        public let r: Double
+        public let g: Double
+        public let b: Double
+
+        public init(_ hex: UInt32) {
+            r = Double((hex >> 16) & 0xFF)
+            g = Double((hex >> 8) & 0xFF)
+            b = Double(hex & 0xFF)
+        }
+
         public var cgColor: CGColor {
             CGColor(red: r / 255.0, green: g / 255.0, blue: b / 255.0, alpha: 1.0)
         }
     }
 
-    public enum Palette {
-        public static let cream  = RGB(r: 0xF3, g: 0xEC, b: 0xE1) // #F3ECE1
-        public static let navy   = RGB(r: 0x12, g: 0x18, b: 0x33) // #121833
-        public static let red    = RGB(r: 0xE5, g: 0x46, b: 0x2B) // #E5462B
-        public static let yellow = RGB(r: 0xF3, g: 0xB4, b: 0x3D) // #F3B43D
-        public static let teal   = RGB(r: 0x1C, g: 0xA1, b: 0x98) // #1CA198
-        public static let blue   = RGB(r: 0x2D, g: 0x58, b: 0xE8) // #2D58E8
-        public static let cycle: [RGB] = [teal, blue, red, yellow]
+    public static let cream = RGB(0xF3EDE1)
+    public static let navy  = RGB(0x121933)
+    public static let red   = RGB(0xE5462B)
+    public static let amber = RGB(0xF3B43D)
+    public static let teal  = RGB(0x1CA198)
+    public static let blue  = RGB(0x2D58E8)
+
+    /// 0 = cream, 1 = red, 2 = amber, 3 = teal, 4 = blue
+    static let arcColors: [RGB] = [cream, red, amber, teal, blue]
+    static let cellColors: [RGB] = [red, amber, teal, blue]
+
+    public static let duration: Double = 7.1333
+
+    // MARK: - Reference geometry (all constants below are in 1920x1080 units)
+
+    static let refW: Double = 1920.0
+    static let refH: Double = 1080.0
+    static let refCX: Double = 959.5
+    static let refCY: Double = 539.5
+    static let pitch: Double = 110.0
+
+    // MARK: - Timeline boundaries
+
+    static let phase3Start = 3.2333
+    static let phase1End = 3.4333
+    static let blackStart = 6.6333
+    static let blackEnd = 6.8450
+
+    // MARK: - Part 1 constants
+
+    /// Seed radius of every grid dot before the wave reaches it.
+    static let seedRadius = 6.9
+    static let coloredPeak = 56.3
+    static let coloredRest = 51.9
+    static let darkPeak = 13.0
+    /// The wave crest reaches radius `dd` at `1.49 + 0.0445 * dd` seconds.
+    static let peakBase = 1.49
+    static let peakPerCell = 0.0445
+    static let riseDuration = 0.345
+
+    /// Normalised swell curve, fitted to per-frame radius measurements of 18 cells.
+    static let riseCurve: [(Double, Double)] = [
+        (0.000, 0.000), (0.125, 0.063), (0.225, 0.286), (0.275, 0.430),
+        (0.375, 0.610), (0.475, 0.759), (0.575, 0.872), (0.675, 0.941),
+        (0.775, 0.978), (0.900, 1.000), (1.000, 1.000)
+    ]
+
+    /// Radius of the centre navy disc, solved from the cream-area integral per frame.
+    static let centerGrow: [(Double, Double)] = [
+        (2.900, 52.0), (2.933, 52.5), (2.967, 53.0), (3.000, 56.5),
+        (3.033, 66.3), (3.067, 85.4), (3.100, 116.9), (3.133, 163.8),
+        (3.167, 229.5), (3.200, 316.9), (3.233, 429.3), (3.267, 569.4),
+        (3.300, 734.0), (3.333, 872.0), (3.367, 986.0), (3.400, 1073.5),
+        (3.433, 1200.0)
+    ]
+
+    // MARK: - Part 2 constants
+
+    struct Cluster {
+        let cx: Double
+        let cy: Double
+        let dotRadius: Double
+        let dotAppear: Double
+        let nominalOuter: Double
+        let firstRing: Int
+        let ringCount: Int
     }
 
-    // Keyframe sample times (seconds = frame / 30.0) measured directly from Video Project 8.mp4:
-    // frames: [98, 102, 105, 110, 115, 120, 125, 130, 135, 145, 160, 175, 180, 185, 190, 195, 198]
-    private static let keyTimes: [Double] = [
-        3.2667, 3.4000, 3.5000, 3.6667, 3.8333, 4.0000, 4.1667, 4.3333,
-        4.5000, 4.8333, 5.3333, 5.8333, 6.0000, 6.1667, 6.3333, 6.5000, 6.6000
+    static let clusters: [Cluster] = [
+        Cluster(cx: 959.5, cy: 539.5, dotRadius: 22.0, dotAppear: 3.30,
+                nominalOuter: 416.0, firstRing: 0, ringCount: 7),
+        Cluster(cx: 274.5, cy: 539.5, dotRadius: 16.0, dotAppear: 3.62,
+                nominalOuter: 174.0, firstRing: 7, ringCount: 4),
+        Cluster(cx: 1639.5, cy: 539.5, dotRadius: 17.0, dotAppear: 3.50,
+                nominalOuter: 175.5, firstRing: 11, ringCount: 3)
     ]
 
-    private struct KeyedRing {
-        let radius: CGFloat
-        let strokeWidth: CGFloat
-        let color: RGB
-        /// Unwrapped start angles (deg) at each keyTime
-        let starts: [Double]
-        /// Sweep spans (deg) at each keyTime (0 = invisible, 360 = closed)
-        let spans: [Double]
-    }
+    static let speckOrbit = 470.0
+    static let speckRadius = 10.0
+    static let speckStart = 3.9333
+    static let speckGrow = 0.40
 
-    // Center cluster (960, 540) in 1920x1080 reference space
-    private static let centerRings: [KeyedRing] = [
-        KeyedRing(
-            radius: 71.5, strokeWidth: 28, color: Palette.cream,
-            starts: [11, 19, 28, 40, 54, 54, 54, 54, 54, 54, 54, 54, 54, 54, 54, 54, 54],
-            spans:  [10, 139, 213, 299, 344, 360, 360, 360, 360, 360, 360, 360, 360, 360, 360, 360, 360]
-        ),
-        KeyedRing(
-            radius: 128.0, strokeWidth: 28, color: Palette.red,
-            starts: [88, 95, 102, 114, 127, 139, 150, 163, 174, 197, 203, 169, 157, 150, 145, 142, 140],
-            spans:  [0, 39, 122, 221, 277, 304, 312, 312, 313, 313, 314, 320, 352, 360, 360, 360, 360]
-        ),
-        KeyedRing(
-            radius: 181.5, strokeWidth: 28, color: Palette.yellow,
-            starts: [165, 168, 175, 185, 196, 206, 216, 227, 238, 258, 263, 233, 223, 213, 205, 200, 198],
-            spans:  [0, 0, 39, 148, 215, 251, 266, 268, 268, 269, 268, 271, 302, 355, 360, 360, 360]
-        ),
-        KeyedRing(
-            radius: 233.0, strokeWidth: 28, color: Palette.teal,
-            starts: [240, 242, 248, 255, 264, 273, 282, 291, 300, 319, 324, 297, 288, 279, 271, 266, 264],
-            spans:  [0, 0, 0, 79, 153, 197, 218, 224, 225, 223, 222, 224, 243, 318, 360, 360, 360]
-        ),
-        KeyedRing(
-            radius: 286.0, strokeWidth: 29, color: Palette.blue,
-            starts: [315, 318, 320, 325, 332, 340, 348, 356, 364, 376, 382, 360, 352, 345, 337, 333, 331],
-            spans:  [0, 0, 0, 18, 96, 143, 168, 178, 180, 180, 181, 182, 189, 247, 343, 360, 360]
-        ),
-        KeyedRing(
-            radius: 345.0, strokeWidth: 29, color: Palette.cream,
-            starts: [30, 32, 35, 37, 40, 47, 53, 60, 67, 79, 81, 63, 57, 51, 44, 38, 36],
-            spans:  [0, 0, 0, 0, 45, 92, 120, 132, 136, 138, 139, 139, 140, 172, 294, 358, 360]
-        ),
-        KeyedRing(
-            radius: 407.5, strokeWidth: 30, color: Palette.red,
-            starts: [104, 105, 106, 107, 109, 113, 118, 123, 128, 137, 140, 126, 121, 116, 111, 107, 104],
-            spans:  [0, 0, 0, 0, 6, 49, 75, 89, 95, 97, 96, 96, 97, 109, 199, 333, 357]
-        )
+    // MARK: - Part 3 constants
+
+    /// Slanted left edge of the amber panel; slope is dx per dy in device pixels.
+    static let wipeSlope = 0.363
+    static let wipeOffset: [(Double, Double)] = [
+        (6.8450, -391.0), (6.8667, -132.0), (6.9000, 264.0), (6.9333, 770.0),
+        (6.9667, 1274.0), (7.0000, 1670.0), (7.0333, 2170.0), (7.1000, 2600.0)
     ]
 
-    // Left cluster (274.5, 540) in 1920x1080 reference space
-    private static let leftRings: [KeyedRing] = [
-        KeyedRing(
-            radius: 45.5, strokeWidth: 19, color: Palette.cream,
-            starts: [315, 312, 308, 298, 283, 272, 258, 250, 250, 250, 250, 250, 250, 250, 250, 250, 250],
-            spans:  [0, 0, 0, 110, 239, 312, 351, 360, 360, 360, 360, 360, 360, 360, 360, 360, 360]
-        ),
-        KeyedRing(
-            radius: 89.0, strokeWidth: 20, color: Palette.red,
-            starts: [388, 386, 384, 382, 378, 367, 358, 347, 336, 316, 310, 340, 351, 358, 360, 360, 360],
-            spans:  [0, 0, 0, 0, 147, 236, 285, 307, 313, 313, 313, 321, 351, 360, 360, 360, 360]
-        ),
-        KeyedRing(
-            radius: 132.0, strokeWidth: 20, color: Palette.yellow,
-            starts: [118, 116, 115, 112, 109, 101, 94, 86, 78, 63, 59, 81, 88, 96, 100, 100, 100],
-            spans:  [0, 0, 0, 0, 64, 164, 223, 255, 266, 267, 267, 271, 302, 356, 360, 360, 360]
-        ),
-        KeyedRing(
-            radius: 172.5, strokeWidth: 19, color: Palette.teal,
-            starts: [200, 198, 197, 196, 195, 193, 189, 184, 179, 170, 169, 181, 186, 190, 194, 194, 194],
-            spans:  [0, 0, 0, 0, 0, 96, 163, 201, 219, 223, 220, 224, 242, 319, 360, 360, 360]
-        )
-    ]
-
-    // Right cluster (1639.5, 540) in 1920x1080 reference space
-    private static let rightRings: [KeyedRing] = [
-        KeyedRing(
-            radius: 61.0, strokeWidth: 22, color: Palette.cream,
-            starts: [20, 22, 27, 42, 55, 68, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82],
-            spans:  [0, 0, 39, 189, 283, 335, 356, 360, 360, 360, 360, 360, 360, 360, 360, 360, 360]
-        ),
-        KeyedRing(
-            radius: 121.5, strokeWidth: 23, color: Palette.red,
-            starts: [98, 100, 102, 105, 114, 122, 132, 141, 150, 168, 172, 146, 137, 132, 130, 130, 130],
-            spans:  [0, 0, 0, 94, 202, 268, 298, 309, 310, 310, 311, 318, 349, 360, 360, 360, 360]
-        ),
-        KeyedRing(
-            radius: 179.5, strokeWidth: 23, color: Palette.yellow,
-            starts: [158, 160, 162, 164, 169, 174, 179, 183, 188, 198, 200, 186, 182, 177, 175, 175, 175],
-            spans:  [0, 0, 0, 10, 128, 202, 243, 262, 266, 265, 266, 269, 299, 353, 360, 360, 360]
-        )
-    ]
+    // MARK: - Entry point
 
     public static func draw(in ctx: CGContext, size: CGSize, t: Double, includeEndWipe: Bool = true) {
-        let center = CGPoint(x: size.width / 2.0, y: size.height / 2.0)
+        let w = Double(size.width)
+        let h = Double(size.height)
+        let scale = min(w / refW, h / refH)
+        let ox = w * 0.5 - refW * 0.5 * scale
+        let oy = h * 0.5 - refH * 0.5 * scale
+        let frame = CGRect(x: 0, y: 0, width: size.width, height: size.height)
 
-        // Part 1 grid spacing:
-        // On 16:9 landscape (1920x1080), spacing = 110 -> exact 15x9 grid.
-        // On portrait iPhone, scale proportionally so ~9 columns fit cleanly across width.
-        let spacing: CGFloat = size.width >= size.height
-            ? min(size.width / 17.4545, size.height / 9.8181)
-            : size.width / 8.5
+        ctx.setShouldAntialias(true)
+        ctx.setAllowsAntialiasing(true)
 
-        // Part 2 reference scale (1920x1080)
-        let refScale = min(size.width / 1920.0, size.height / 1080.0)
-
-        // End wipe black cut (6.63s - 6.84s)
-        if includeEndWipe && t >= 6.633 && t < 6.84 {
-            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
-            ctx.fill(CGRect(origin: .zero, size: size))
-            return
-        }
-
-        // Before the center navy circle completely fills the screen (~3.37s),
-        // draw the cream background + polka-dot grid + expanding navy circle.
-        if t < 3.38 {
-            ctx.setFillColor(Palette.cream.cgColor)
-            ctx.fill(CGRect(origin: .zero, size: size))
-            drawDotGrid(in: ctx, size: size, center: center, spacing: spacing, t: t)
-            drawCenterNavyDot(in: ctx, size: size, center: center, spacing: spacing, t: t)
+        if t < phase1End {
+            ctx.setFillColor(cream.cgColor)
+            ctx.fill(frame)
+            drawCells(ctx, t: t, scale: scale, ox: ox, oy: oy)
+            drawCenterDisc(ctx, t: t, scale: scale, ox: ox, oy: oy)
         } else {
-            ctx.setFillColor(Palette.navy.cgColor)
-            ctx.fill(CGRect(origin: .zero, size: size))
+            ctx.setFillColor(navy.cgColor)
+            ctx.fill(frame)
         }
 
-        // Part 2 starts emerging at t = 3.25s ON TOP OF the expanding navy circle (seamless 1:1 transition!)
-        if t >= 3.25 {
-            drawConcentricClusters(in: ctx, center: center, scale: refScale, t: t)
+        if t >= phase3Start {
+            drawClusters(ctx, t: t, scale: scale, ox: ox, oy: oy)
         }
 
-        // End yellow diagonal wipe (6.84s - 7.04s)
-        if includeEndWipe && t >= 6.84 && t < 7.04 {
-            drawYellowWipe(in: ctx, size: size, progress: (t - 6.84) / 0.20)
+        guard includeEndWipe else { return }
+
+        if t >= blackStart && t < blackEnd {
+            ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+            ctx.fill(frame)
+        } else if t >= blackEnd {
+            drawAmberPanel(ctx, t: t, size: size, scale: scale, ox: ox, oy: oy)
         }
     }
 
-    // MARK: - Part 1: Polka Dot Grid (0.00s - 3.38s)
+    // MARK: - Part 1: dot grid + centre disc
 
-    private static func drawDotGrid(
-        in ctx: CGContext,
-        size: CGSize,
-        center: CGPoint,
-        spacing: CGFloat,
-        t: Double
-    ) {
-        let colsHalf = Int(ceil((size.width / 2.0) / spacing)) + 1
-        let rowsHalf = Int(ceil((size.height / 2.0) / spacing)) + 1
+    static func drawCells(_ ctx: CGContext, t: Double, scale: Double, ox: Double, oy: Double) {
+        for row in -4...4 {
+            for col in -7...7 {
+                if col == 0 && row == 0 { continue }
 
-        let smallBaseR = spacing * (7.0 / 110.0)
-        let coloredSeedR = spacing * (8.0 / 110.0)
-        let coloredHoldR = spacing * (52.0 / 110.0) // Leaves crisp 6px gap at 110px spacing
+                let dd = (Double(col * col + row * row)).squareRoot()
+                let seed = easeOutCubic((t - (0.257 + 0.113 * dd)) / 0.15)
+                if seed <= 0.01 { continue }
 
-        for row in -rowsHalf...rowsHalf {
-            for col in -colsHalf...colsHalf {
-                if row == 0 && col == 0 { continue }
+                let cx = ox + (refCX + Double(col) * pitch) * scale
+                let cy = oy + (refCY + Double(row) * pitch) * scale
+                let peak = peakBase + peakPerCell * dd
+                let rise = riseValue((t - (peak - riseDuration)) / riseDuration)
 
-                let pos = CGPoint(
-                    x: center.x + CGFloat(col) * spacing,
-                    y: center.y + CGFloat(row) * spacing
-                )
-                let dist = hypot(Double(col), Double(row))
-                let isSmallDark = ((row + col) & 1) == 0
+                if ((col + row) & 1) != 0 {
+                    // colour wave cell
+                    var r = seedRadius + (coloredPeak - seedRadius) * rise
+                    if t > peak {
+                        let u = min(1.0, (t - peak) / 0.18)
+                        r = coloredRest + (coloredPeak - coloredRest) * (1.0 - easeOutCubic(u))
+                    }
+                    // inward shrink, staggered from the outside
+                    let shrinkStart = 2.74 - 0.040 * dd
+                    let back = 0.5 - 0.5 * cos(Double.pi * clamp01((t - shrinkStart) / 0.31))
+                    r = lerp(r, 0.0, back) * seed
 
-                // Initial radial pop-in of seed grid (0.20s - 1.15s)
-                let seedStart = 0.20 + dist * 0.082
-                let seedP = easeOutBack(clamp01((t - seedStart) / 0.24))
-                if seedP <= 0.01 { continue }
-
-                if isSmallDark {
-                    // Pulses outward briefly when the colored wave passes (~1.15s + dist*0.062)
-                    let waveT = clamp01((t - (1.16 + dist * 0.062)) / 0.44)
-                    let pulse = sin(waveT * .pi) * 0.95
-                    let r = smallBaseR * seedP * (1.0 + pulse)
-                    // Stays visible until swallowed by the expanding center navy dot!
-                    fillCircle(in: ctx, center: pos, radius: r, color: Palette.navy)
+                    if r > 9.0 {
+                        fillCircle(ctx, cx, cy, r * scale, cellColors[cellColorIndex(col, row)])
+                        continue
+                    }
+                    fillCircle(ctx, cx, cy, seedRadius * seed * scale, navy)
                 } else {
-                    let rawIdx = (col - row - 1) / 2
-                    let colorIdx = ((rawIdx % 4) + 4) % 4
-                    let color = Palette.cycle[colorIdx]
-
-                    // Wave expansion (1.15s -> ~2.00s) with slight overshoot (52 -> 57 -> 52)
-                    let expandStart = 1.15 + dist * 0.062
-                    let expandP = easeOutBackOvershoot(clamp01((t - expandStart) / 0.38), overshoot: 2.1)
-
-                    // Wave shrink (2.46s -> 3.00s, outer-inward)
-                    let shrinkDelay = max(0.0, 7.6 - dist) * 0.036
-                    let shrinkP = easeInOutCubic(clamp01((t - (2.46 + shrinkDelay)) / 0.34))
-
-                    let grownR = lerp(Double(coloredSeedR), Double(coloredHoldR), expandP)
-                    let finalR = lerp(grownR, Double(coloredSeedR), shrinkP) * seedP
-                    fillCircle(in: ctx, center: pos, radius: CGFloat(max(0.0, finalR)), color: color)
+                    // small navy dot that pulses as the wave passes
+                    var r = seedRadius + (darkPeak - seedRadius) * rise
+                    if t > peak {
+                        let u = min(1.0, (t - peak) / 0.21)
+                        r = seedRadius + (darkPeak - seedRadius) * (1.0 - easeOutCubic(u))
+                    }
+                    fillCircle(ctx, cx, cy, r * seed * scale, navy)
                 }
             }
         }
     }
 
-    private static func drawCenterNavyDot(
-        in ctx: CGContext,
-        size: CGSize,
-        center: CGPoint,
-        spacing: CGFloat,
-        t: Double
-    ) {
-        let baseR = spacing * (52.0 / 110.0)
-        var r = Double(baseR)
-
-        // Subtle pulse during wave peak (1.30s - 1.75s)
-        if t >= 1.25 && t <= 1.75 {
-            let p = sin(clamp01((t - 1.25) / 0.50) * .pi)
-            r = Double(baseR) * (1.0 + 0.08 * p)
-        } else if t >= 3.00 {
-            // Exact swallow curve matched to f=90..101 (3.00s -> 3.37s)
-            let p = clamp01((t - 3.00) / 0.37)
-            let maxR = hypot(Double(size.width), Double(size.height)) * 0.58
-            // Smooth exponential/cubic ramp matching 52 -> 230 (0.46) -> 570 (0.73) -> 865 (0.89) -> full
-            let curve = pow(p, 2.35)
-            r = lerp(Double(baseR), maxR, curve)
-        }
-
-        fillCircle(in: ctx, center: center, radius: CGFloat(r), color: Palette.navy)
+    static func cellColorIndex(_ col: Int, _ row: Int) -> Int {
+        let q = Int(floor(Double(col - row + 3) / 2.0))
+        return ((q % 4) + 4) % 4
     }
 
-    // MARK: - Part 2: Concentric Clusters (3.25s - 6.60s+)
-
-    private static func breathingScale(at t: Double) -> CGFloat {
-        // Measured R5_r: 286 at 3.8s -> 300.9 (+4.8%) at 4.95s -> 286 at 6.35s
-        if t <= 3.70 || t >= 6.35 { return 1.0 }
-        let p = (t - 3.70) / (6.35 - 3.70)
-        return 1.0 + 0.048 * CGFloat(sin(p * .pi))
+    static func drawCenterDisc(_ ctx: CGContext, t: Double, scale: Double, ox: Double, oy: Double) {
+        let appear = easeOutCubic((t - 0.005) / 0.025)
+        guard appear > 0.01 else { return }
+        let pulse = 2.5 * sin(Double.pi * clamp01((t - 1.25) / 0.70))
+        let r = (centerRadius(t) + pulse) * appear
+        fillCircle(ctx, ox + refCX * scale, oy + refCY * scale, r * scale, navy)
     }
 
-    private static func drawConcentricClusters(
-        in ctx: CGContext,
-        center: CGPoint,
-        scale: CGFloat,
-        t: Double
-    ) {
-        let breath = breathingScale(at: t)
-        let s = scale * breath
-
-        // Center cluster (dot appears 3.25s)
-        drawCluster(
-            in: ctx,
-            origin: center,
-            dotRadius: 24.0 * s,
-            dotAppearTime: 3.25,
-            rings: centerRings,
-            scale: s,
-            t: t
-        )
-
-        // Right cluster (dot appears 3.43s)
-        drawCluster(
-            in: ctx,
-            origin: CGPoint(x: center.x + 679.5 * scale, y: center.y),
-            dotRadius: 18.0 * s,
-            dotAppearTime: 3.43,
-            rings: rightRings,
-            scale: s,
-            t: t
-        )
-
-        // Left cluster (dot appears 3.60s)
-        drawCluster(
-            in: ctx,
-            origin: CGPoint(x: center.x - 685.5 * scale, y: center.y),
-            dotRadius: 17.0 * s,
-            dotAppearTime: 3.60,
-            rings: leftRings,
-            scale: s,
-            t: t
-        )
-
-        // 3 Orbiting Cream Accent Dots around Center Cluster
-        drawAccentDots(in: ctx, center: center, scale: scale, t: t)
-    }
-
-    private static func drawCluster(
-        in ctx: CGContext,
-        origin: CGPoint,
-        dotRadius: CGFloat,
-        dotAppearTime: Double,
-        rings: [KeyedRing],
-        scale: CGFloat,
-        t: Double
-    ) {
-        let dotP = easeOutBack(clamp01((t - dotAppearTime) / 0.22))
-        if dotP > 0.01 {
-            fillCircle(in: ctx, center: origin, radius: dotRadius * CGFloat(dotP), color: Palette.cream)
-        }
-
-        for ring in rings {
-            let (startDeg, spanDeg) = interpolateRing(ring, at: t)
-            guard spanDeg > 0.5 else { continue }
-
-            let startRad = CGFloat(startDeg * .pi / 180.0)
-            let endRad = CGFloat((startDeg + spanDeg) * .pi / 180.0)
-
-            ctx.saveGState()
-            ctx.setStrokeColor(ring.color.cgColor)
-            ctx.setLineWidth(ring.strokeWidth * scale)
-            ctx.setLineCap(spanDeg >= 359.5 ? .butt : .round)
-
-            let path = CGMutablePath()
-            if spanDeg >= 359.5 {
-                path.addEllipse(in: CGRect(
-                    x: origin.x - ring.radius * scale,
-                    y: origin.y - ring.radius * scale,
-                    width: ring.radius * scale * 2.0,
-                    height: ring.radius * scale * 2.0
-                ))
-            } else {
-                path.addArc(
-                    center: origin,
-                    radius: ring.radius * scale,
-                    startAngle: startRad,
-                    endAngle: endRad,
-                    clockwise: false
-                )
-            }
-            ctx.addPath(path)
-            ctx.strokePath()
-            ctx.restoreGState()
-        }
-    }
-
-    private static func drawAccentDots(
-        in ctx: CGContext,
-        center: CGPoint,
-        scale: CGFloat,
-        t: Double
-    ) {
-        // Measured positions in 1920x1080 space:
-        // TR: (1314, 231) at 4.0s -> (1257, 175) at 6.6s
-        // L:  (510, 404) at 4.3s  -> (497, 463) at 6.6s
-        // BR: (1065, 998) at 4.3s -> (1125, 978) at 6.6s
-        let dots: [(start: CGPoint, end: CGPoint, appear: Double)] = [
-            (CGPoint(x: 354, y: -309), CGPoint(x: 297, y: -365), 3.95),
-            (CGPoint(x: -450, y: -136), CGPoint(x: -463, y: -77), 4.10),
-            (CGPoint(x: 105, y: 458), CGPoint(x: 165, y: 438), 4.20)
-        ]
-
-        let orbitP = easeInOutCubic(clamp01((t - 4.00) / 2.50))
-        for dot in dots {
-            let popP = easeOutBack(clamp01((t - dot.appear) / 0.25))
-            guard popP > 0.01 else { continue }
-            let dx = dot.start.x + (dot.end.x - dot.start.x) * CGFloat(orbitP)
-            let dy = dot.start.y + (dot.end.y - dot.start.y) * CGFloat(orbitP)
-            let pos = CGPoint(x: center.x + dx * scale, y: center.y + dy * scale)
-            fillCircle(in: ctx, center: pos, radius: 9.0 * scale * CGFloat(popP), color: Palette.cream)
-        }
-    }
-
-    private static func interpolateRing(_ ring: KeyedRing, at t: Double) -> (Double, Double) {
-        if t <= keyTimes[0] {
-            return (ring.starts[0], ring.spans[0])
-        }
-        let last = keyTimes.count - 1
-        if t >= keyTimes[last] {
-            return (ring.starts[last], ring.spans[last])
-        }
-        for i in 0..<last {
-            let t0 = keyTimes[i]
-            let t1 = keyTimes[i + 1]
+    static func centerRadius(_ t: Double) -> Double {
+        let grow = centerGrow
+        if t <= grow[0].0 { return grow[0].1 }
+        for i in 0 ..< (grow.count - 1) {
+            let t0 = grow[i].0
+            let r0 = grow[i].1
+            let t1 = grow[i + 1].0
+            let r1 = grow[i + 1].1
             if t >= t0 && t <= t1 {
-                let raw = (t - t0) / (t1 - t0)
-                // Smooth Catmull-Rom-like cubic blend across keyframes
-                let p = smoothstep(raw)
-                let start = lerp(ring.starts[i], ring.starts[i + 1], p)
-                let span = lerp(ring.spans[i], ring.spans[i + 1], p)
-                return (start, span)
+                let u = (t - t0) / (t1 - t0)
+                return exp(log(r0) + (log(r1) - log(r0)) * u)
             }
         }
-        return (ring.starts[last], ring.spans[last])
+        return grow[grow.count - 1].1
     }
 
-    // MARK: - End Yellow Diagonal Wipe (6.84s - 7.04s)
+    static func riseValue(_ z: Double) -> Double {
+        if z <= 0.0 { return 0.0 }
+        if z >= 1.0 { return 1.0 }
+        let curve = riseCurve
+        for i in 0 ..< (curve.count - 1) {
+            let a = curve[i]
+            let b = curve[i + 1]
+            if z >= a.0 && z <= b.0 {
+                return a.1 + (b.1 - a.1) * (z - a.0) / (b.0 - a.0)
+            }
+        }
+        return 1.0
+    }
 
-    private static func drawYellowWipe(in ctx: CGContext, size: CGSize, progress: Double) {
-        let p = easeInOutCubic(clamp01(progress))
-        let slant = size.width * 0.14
-        let startX = CGFloat(lerp(0.0, Double(size.width + slant), p))
-        ctx.saveGState()
-        ctx.setFillColor(Palette.yellow.cgColor)
+    // MARK: - Part 2: concentric ring clusters
+
+    static func drawClusters(_ ctx: CGContext, t: Double, scale: Double, ox: Double, oy: Double) {
+        let tables = LaunchAnimationData.tables
+        let ft = t * 30.0 + 1.0
+
+        for (ci, cluster) in clusters.enumerated() {
+            let cs = sample(tables.scale[ci], ft: ft,
+                            start: LaunchAnimationData.ringFrameStart) / cluster.nominalOuter
+            let cx = ox + cluster.cx * scale
+            let cy = oy + cluster.cy * scale
+
+            let pop = easeOutBack(clamp01((t - cluster.dotAppear) / 0.22))
+            if pop > 0.02 {
+                fillCircle(ctx, cx, cy, cluster.dotRadius * cs * pop * scale, cream)
+            }
+
+            for i in 0 ..< cluster.ringCount {
+                let idx = cluster.firstRing + i
+                let span = sample(tables.span[idx], ft: ft,
+                                  start: LaunchAnimationData.ringFrameStart)
+                let cover = sample(tables.cover[idx], ft: ft,
+                                   start: LaunchAnimationData.ringFrameStart)
+                if cover < 0.02 || span < 1.0 { continue }
+                let gap = sample(tables.gap[idx], ft: ft,
+                                 start: LaunchAnimationData.ringFrameStart)
+                let radius = sample(tables.radius[idx], ft: ft,
+                                    start: LaunchAnimationData.radiusFrameStart)
+                let spec = LaunchAnimationData.rings[idx]
+                drawArc(ctx, cx: cx, cy: cy,
+                        radius: radius * scale,
+                        lineWidth: spec.width * scale,
+                        color: arcColors[spec.colorIndex],
+                        span: span, gapCenter: gap)
+            }
+        }
+
+        // three cream accent dots sharing one 120-degree symmetric orbit
+        let phase = sample(tables.speckPhase, ft: ft,
+                           start: LaunchAnimationData.speckFrameStart)
+        let grow = clamp01((t - speckStart) / speckGrow)
+        if grow > 0.0 {
+            let r = speckRadius * grow * scale
+            for k in 0 ..< 3 {
+                let a = (phase + 120.0 * Double(k)) * Double.pi / 180.0
+                let x = ox + (refCX + speckOrbit * cos(a)) * scale
+                let y = oy + (refCY + speckOrbit * sin(a)) * scale
+                fillCircle(ctx, x, y, r, cream)
+            }
+        }
+    }
+
+    static func drawArc(_ ctx: CGContext, cx: Double, cy: Double, radius: Double,
+                        lineWidth: Double, color: RGB, span: Double, gapCenter: Double) {
+        if span <= 0.5 { return }
+
+        // The measured span already includes the two round caps, so the stroked
+        // sweep has to be shortened by half a cap on each side.
+        let capDegrees = lineWidth * 0.5 / max(radius, 1.0) * 180.0 / Double.pi
+        let sweep = max(0.0, min(span, 360.0) - 2.0 * capDegrees)
+
+        if sweep < 0.4 {
+            let a = (gapCenter + 180.0) * Double.pi / 180.0
+            fillCircle(ctx, cx + radius * cos(a), cy + radius * sin(a), lineWidth * 0.5, color)
+            return
+        }
+
+        ctx.setStrokeColor(color.cgColor)
+        ctx.setLineWidth(lineWidth)
+
+        if span >= 359.5 {
+            ctx.setLineCap(.butt)
+            ctx.strokeEllipse(in: CGRect(x: cx - radius, y: cy - radius,
+                                         width: radius * 2.0, height: radius * 2.0))
+            return
+        }
+
+        ctx.setLineCap(.round)
+        let start = (gapCenter + 180.0 - span * 0.5) * Double.pi / 180.0
         ctx.beginPath()
-        ctx.move(to: CGPoint(x: startX - slant, y: 0))
-        ctx.addLine(to: CGPoint(x: size.width + slant, y: 0))
-        ctx.addLine(to: CGPoint(x: size.width + slant, y: size.height))
-        ctx.addLine(to: CGPoint(x: startX, y: size.height))
+        ctx.addArc(center: CGPoint(x: cx, y: cy),
+                   radius: radius,
+                   startAngle: start,
+                   endAngle: start + sweep * Double.pi / 180.0,
+                   clockwise: false)
+        ctx.strokePath()
+    }
+
+    // MARK: - Part 3: amber panel exit
+
+    static func drawAmberPanel(_ ctx: CGContext, t: Double, size: CGSize, scale: Double,
+                               ox: Double, oy: Double) {
+        let x0 = wipeX(t)
+        let topX = ox + x0 * scale - wipeSlope * oy
+        let h = Double(size.height)
+        let bottomX = topX + wipeSlope * h
+        let right = Double(size.width) + 60.0
+
+        ctx.setFillColor(amber.cgColor)
+        ctx.beginPath()
+        ctx.move(to: CGPoint(x: topX, y: 0))
+        ctx.addLine(to: CGPoint(x: right, y: 0))
+        ctx.addLine(to: CGPoint(x: right, y: h))
+        ctx.addLine(to: CGPoint(x: bottomX, y: h))
         ctx.closePath()
         ctx.fillPath()
-        ctx.restoreGState()
     }
 
-    // MARK: - Math & Primitives
+    static func wipeX(_ t: Double) -> Double {
+        let table = wipeOffset
+        if t <= table[0].0 { return table[0].1 }
+        for i in 0 ..< (table.count - 1) {
+            let t0 = table[i].0
+            let x0 = table[i].1
+            let t1 = table[i + 1].0
+            let x1 = table[i + 1].1
+            if t >= t0 && t <= t1 {
+                return x0 + (x1 - x0) * (t - t0) / (t1 - t0)
+            }
+        }
+        return table[table.count - 1].1
+    }
 
-    private static func fillCircle(in ctx: CGContext, center: CGPoint, radius: CGFloat, color: RGB) {
-        guard radius > 0.1 else { return }
+    // MARK: - Sampling helpers
+
+    /// Piecewise linear sample of a per-source-frame table.
+    static func sample(_ table: [Double], ft: Double, start: Double) -> Double {
+        if table.isEmpty { return 0.0 }
+        let i = ft - start
+        if i <= 0.0 { return table[0] }
+        if i >= Double(table.count - 1) { return table[table.count - 1] }
+        let k = Int(floor(i))
+        let u = i - Double(k)
+        return table[k] + (table[k + 1] - table[k]) * u
+    }
+
+    // MARK: - Primitives
+
+    static func fillCircle(_ ctx: CGContext, _ cx: Double, _ cy: Double, _ r: Double, _ color: RGB) {
+        guard r > 0.1 else { return }
         ctx.setFillColor(color.cgColor)
-        ctx.fillEllipse(in: CGRect(
-            x: center.x - radius,
-            y: center.y - radius,
-            width: radius * 2.0,
-            height: radius * 2.0
-        ))
+        ctx.fillEllipse(in: CGRect(x: cx - r, y: cy - r, width: r * 2.0, height: r * 2.0))
     }
 
-    private static func clamp01(_ v: Double) -> Double { min(max(v, 0.0), 1.0) }
-    private static func lerp(_ a: Double, _ b: Double, _ t: Double) -> Double { a + (b - a) * t }
-    private static func smoothstep(_ t: Double) -> Double { t * t * (3.0 - 2.0 * t) }
-    private static func easeInOutCubic(_ t: Double) -> Double {
-        t < 0.5 ? 4.0 * t * t * t : 1.0 - pow(-2.0 * t + 2.0, 3.0) / 2.0
+    static func clamp01(_ v: Double) -> Double { min(max(v, 0.0), 1.0) }
+
+    static func lerp(_ a: Double, _ b: Double, _ u: Double) -> Double { a + (b - a) * u }
+
+    static func easeOutCubic(_ t: Double) -> Double {
+        let u = clamp01(t)
+        return 1.0 - pow(1.0 - u, 3.0)
     }
-    private static func easeOutBack(_ t: Double) -> Double {
-        easeOutBackOvershoot(t, overshoot: 1.70158)
-    }
-    private static func easeOutBackOvershoot(_ t: Double, overshoot c1: Double) -> Double {
+
+    static func easeOutBack(_ t: Double) -> Double {
+        let c1 = 1.9
         let c3 = c1 + 1.0
-        let x = t - 1.0
+        let u = clamp01(t)
+        let x = u - 1.0
         return 1.0 + c3 * x * x * x + c1 * x * x
     }
 }
 
 #if !HEADLESS_VIDEO_RENDER && canImport(SwiftUI)
 #if canImport(UIKit)
-/// CADisplayLink-driven clock ensuring locked 60/120fps refresh on iOS devices.
+/// CADisplayLink-driven clock, so the animation is locked to the panel refresh
+/// rate instead of being re-timed by SwiftUI's own animation loop.
 final class DisplayLinkClock: ObservableObject {
     @Published var elapsed: Double = 0
     private var displayLink: CADisplayLink?
@@ -510,7 +476,7 @@ final class DisplayLinkClock: ObservableObject {
 }
 #endif
 
-/// SwiftUI view hosting `LaunchAnimationRenderer` at 60/120fps.
+/// SwiftUI host for `LaunchAnimationRenderer`.
 public struct LaunchAnimationView: View {
     public var includeEndWipe: Bool
     public var onComplete: (() -> Void)?
@@ -521,14 +487,15 @@ public struct LaunchAnimationView: View {
     public init(includeEndWipe: Bool = true, onComplete: (() -> Void)? = nil) {
         self.includeEndWipe = includeEndWipe
         self.onComplete = onComplete
-        let dur = includeEndWipe ? 7.13 : 6.60
+        let dur = includeEndWipe ? LaunchAnimationRenderer.duration : 6.60
         _clock = StateObject(wrappedValue: DisplayLinkClock(duration: dur, onComplete: onComplete))
     }
 
     public var body: some View {
         Canvas { context, size in
             context.withCGContext { cg in
-                LaunchAnimationRenderer.draw(in: cg, size: size, t: clock.elapsed, includeEndWipe: includeEndWipe)
+                LaunchAnimationRenderer.draw(in: cg, size: size, t: clock.elapsed,
+                                             includeEndWipe: includeEndWipe)
             }
         }
         .ignoresSafeArea()
@@ -545,13 +512,14 @@ public struct LaunchAnimationView: View {
     }
 
     public var body: some View {
-        let dur = includeEndWipe ? 7.13 : 6.60
+        let dur = includeEndWipe ? LaunchAnimationRenderer.duration : 6.60
         TimelineView(.animation) { timeline in
             let elapsed = max(0, timeline.date.timeIntervalSince(startDate))
-            let t = min(elapsed, dur)
             Canvas { context, size in
                 context.withCGContext { cg in
-                    LaunchAnimationRenderer.draw(in: cg, size: size, t: t, includeEndWipe: includeEndWipe)
+                    LaunchAnimationRenderer.draw(in: cg, size: size,
+                                                 t: min(elapsed, dur),
+                                                 includeEndWipe: includeEndWipe)
                 }
             }
             .ignoresSafeArea()
