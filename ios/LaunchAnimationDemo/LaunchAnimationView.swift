@@ -17,21 +17,19 @@ import UIKit
 ///
 /// Timeline
 ///   0.00 - 0.03  blank cream
-///   0.03 - 3.43  cream field, 15x9 dot grid, expanding navy disc
+///   0.03 - 3.43  cream field, dot grid filling the whole screen, expanding navy disc
 ///   0.26 - 1.20  grid seeds pop in, radially from the centre
 ///   1.20 - 2.05  colour wave: dots swell to r=56 and settle at r=51.9
 ///   2.43 - 3.05  dots shrink back inwards
 ///   2.90 - 3.43  navy disc expands and swallows the frame
-///   3.23 - 7.13  one concentric ring cluster, growing into full circles
+///   3.23 - 7.13  one concentric ring cluster, each ring drawn as a growing arc
 ///
 /// Differences from the reference, all deliberate:
 ///   * The left and right clusters are dropped; only the centre one is drawn.
-///   * Each ring is a full circle from the moment it appears. The reference
-///     grows every ring from a 10-40 degree arc whose gap rotates around the
-///     circle, which reads as stray lines sweeping across the screen once the
-///     logo is scaled down for a phone.
 ///   * The three orbiting accent dots are gone.
 ///   * The hard cut to black and the amber panel that sweeps it away are gone.
+///   * The grid gains rows on screens taller than 16:9 so it fills a portrait
+///     phone instead of sitting in a band across the middle of it.
 public enum LaunchAnimationRenderer {
 
     // MARK: - Palette (sampled from the source video)
@@ -119,6 +117,20 @@ public enum LaunchAnimationRenderer {
     static let refCY: Double = 539.5
     static let pitch: Double = 110.0
 
+    /// The reference grid is 15 x 9 with clear margins of 190 px left/right and
+    /// 100 px top/bottom. Screens taller or wider than 16:9 keep those margins
+    /// and add rows or columns, so the field fills the screen instead of
+    /// sitting in a band across the middle of it.
+    static let refHalfCols = 7
+    static let refHalfRows = 4
+    static let refMarginX = 190.0
+    static let refMarginY = 100.0
+    /// Farthest cell from the centre in the reference grid, sqrt(7^2 + 4^2).
+    /// The wave timing is keyed to distance in cells, so it is rescaled by this
+    /// over the actual farthest cell: an extended grid then runs on exactly the
+    /// reference timeline instead of pushing its outer dots past the disc.
+    static let refMaxDD = 8.062257495
+
     // MARK: - Timeline boundaries
 
     static let phase3Start = 3.2333
@@ -194,8 +206,8 @@ public enum LaunchAnimationRenderer {
         if t < phase1End {
             ctx.setFillColor(cream.cgColor)
             ctx.fill(frame)
-            drawCells(ctx, t: t, scale: scale, ox: ox, oy: oy)
-            drawCenterDisc(ctx, t: t, scale: scale, ox: ox, oy: oy)
+            drawCells(ctx, t: t, scale: scale, ox: ox, oy: oy, size: size)
+            drawCenterDisc(ctx, t: t, scale: scale, ox: ox, oy: oy, size: size)
         } else {
             ctx.setFillColor(navy.cgColor)
             ctx.fill(frame)
@@ -208,12 +220,29 @@ public enum LaunchAnimationRenderer {
 
     // MARK: - Part 1: dot grid + centre disc
 
-    static func drawCells(_ ctx: CGContext, t: Double, scale: Double, ox: Double, oy: Double) {
-        for row in -4...4 {
-            for col in -7...7 {
+    static func drawCells(_ ctx: CGContext, t: Double, scale: Double, ox: Double, oy: Double,
+                          size: CGSize) {
+        // How many cells fit between the centre and the screen edge, keeping
+        // the reference's clear margin. On 16:9 this lands exactly on 7 and 4,
+        // i.e. the measured 15x9 grid; a portrait phone gets extra rows.
+        let reachX = Double(size.width) * 0.5 / scale - refMarginX
+        let reachY = Double(size.height) * 0.5 / scale - refMarginY
+        let halfCols = max(refHalfCols, Int(floor(reachX / pitch)))
+        let halfRows = max(refHalfRows, Int(floor(reachY / pitch)))
+
+        // Wave timing is keyed to distance in cells, and the reference only
+        // ever reaches sqrt(7^2+4^2). Rescaling keeps an extended grid on the
+        // reference timeline: the outermost dots still peak and shrink when
+        // the reference's outermost dots do, instead of being swallowed by the
+        // navy disc before they have finished swelling.
+        let far = (Double(halfCols * halfCols + halfRows * halfRows)).squareRoot()
+        let ddScale = refMaxDD / far
+
+        for row in -halfRows ... halfRows {
+            for col in -halfCols ... halfCols {
                 if col == 0 && row == 0 { continue }
 
-                let dd = (Double(col * col + row * row)).squareRoot()
+                let dd = (Double(col * col + row * row)).squareRoot() * ddScale
                 let seed = easeOutCubic((t - (0.257 + 0.113 * dd)) / 0.15)
                 if seed <= 0.01 { continue }
 
@@ -257,11 +286,25 @@ public enum LaunchAnimationRenderer {
         return ((q % 4) + 4) % 4
     }
 
-    static func drawCenterDisc(_ ctx: CGContext, t: Double, scale: Double, ox: Double, oy: Double) {
+    static func drawCenterDisc(_ ctx: CGContext, t: Double, scale: Double, ox: Double, oy: Double,
+                               size: CGSize) {
         // The reference already shows the full r=52 disc on its very first
         // frame, so there is no ease-in here.
         let pulse = 2.5 * sin(Double.pi * clamp01((t - 1.25) / 0.70))
-        let r = centerRadius(t) + pulse
+
+        // The measured growth tops out at r=1200, which clears the corners of
+        // the 1920x1080 frame (half-diagonal 1101). A taller screen needs more
+        // than that at the same scale, so the growth is remapped onto whatever
+        // radius actually reaches the corners. The resting radius and the
+        // growth *shape* are untouched, and 16:9 is bit-identical.
+        let halfDiag = 0.5 * (Double(size.width) * Double(size.width)
+                              + Double(size.height) * Double(size.height)).squareRoot()
+        let rest = centerGrow[0].1
+        let tableEnd = centerGrow[centerGrow.count - 1].1
+        let needed = max(tableEnd, halfDiag / scale)
+        let progress = (centerRadius(t) - rest) / (tableEnd - rest)
+        let r = rest + progress * (needed - rest) + pulse
+
         fillCircle(ctx, ox + refCX * scale, oy + refCY * scale, r * scale, navy)
     }
 
@@ -319,31 +362,58 @@ public enum LaunchAnimationRenderer {
 
         for i in 0 ..< cluster.ringCount {
             let idx = cluster.firstRing + i
+            let span = sample(tables.span[idx], ft: ft,
+                              start: LaunchAnimationData.ringFrameStart)
             let cover = sample(tables.cover[idx], ft: ft,
                                start: LaunchAnimationData.ringFrameStart)
-            if cover < 0.02 { continue }
+            if cover < 0.02 || span < 1.0 { continue }
+            let gap = sample(tables.gap[idx], ft: ft,
+                             start: LaunchAnimationData.ringFrameStart)
             let radius = sample(tables.radius[idx], ft: ft,
                                 start: LaunchAnimationData.radiusFrameStart)
             let spec = LaunchAnimationData.rings[idx]
-            // The cover table ramps 0 -> 1 as each ring arrives. It used to gate
-            // visibility only; now it thickens the stroke from nothing, so a
-            // ring is a complete circle for its whole time on screen. The
-            // floor of one device pixel keeps the very first frames from
-            // rasterising into a broken hairline.
-            drawRing(ctx, cx: cx, cy: cy, radius: radius * scale,
-                     lineWidth: max(1.0, spec.width * clamp01(cover) * scale),
-                     color: arcColors[spec.colorIndex])
+            drawArc(ctx, cx: cx, cy: cy,
+                    radius: radius * scale,
+                    lineWidth: spec.width * scale,
+                    color: arcColors[spec.colorIndex],
+                    span: span, gapCenter: gap)
         }
     }
 
-    static func drawRing(_ ctx: CGContext, cx: Double, cy: Double, radius: Double,
-                         lineWidth: Double, color: RGB) {
-        guard lineWidth > 0.2, radius > 0.5 else { return }
+    static func drawArc(_ ctx: CGContext, cx: Double, cy: Double, radius: Double,
+                        lineWidth: Double, color: RGB, span: Double, gapCenter: Double) {
+        if span <= 0.5 { return }
+
+        // The measured span already includes the two round caps, so the stroked
+        // sweep has to be shortened by half a cap on each side.
+        let capDegrees = lineWidth * 0.5 / max(radius, 1.0) * 180.0 / Double.pi
+        let sweep = max(0.0, min(span, 360.0) - 2.0 * capDegrees)
+
+        if sweep < 0.4 {
+            let a = (gapCenter + 180.0) * Double.pi / 180.0
+            fillCircle(ctx, cx + radius * cos(a), cy + radius * sin(a), lineWidth * 0.5, color)
+            return
+        }
+
         ctx.setStrokeColor(color.cgColor)
         ctx.setLineWidth(lineWidth)
-        ctx.setLineCap(.butt)
-        ctx.strokeEllipse(in: CGRect(x: cx - radius, y: cy - radius,
-                                     width: radius * 2.0, height: radius * 2.0))
+
+        if span >= 359.5 {
+            ctx.setLineCap(.butt)
+            ctx.strokeEllipse(in: CGRect(x: cx - radius, y: cy - radius,
+                                         width: radius * 2.0, height: radius * 2.0))
+            return
+        }
+
+        ctx.setLineCap(.round)
+        let start = (gapCenter + 180.0 - span * 0.5) * Double.pi / 180.0
+        ctx.beginPath()
+        ctx.addArc(center: CGPoint(x: cx, y: cy),
+                   radius: radius,
+                   startAngle: start,
+                   endAngle: start + sweep * Double.pi / 180.0,
+                   clockwise: false)
+        ctx.strokePath()
     }
 
     // MARK: - Sampling helpers
